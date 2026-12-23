@@ -1,0 +1,289 @@
+import ActivityKit
+import Combine
+import Foundation
+import UIKit
+
+/// Gehört NUR zur App. Startet/aktualisiert die Live Activity passend zur LyricsEngine.
+///
+/// Wichtig:
+/// - iOS startet Live Activities nur, solange die App im Vordergrund ist (Ausnahme: RestartLyricsIntent).
+///   Aktualisieren/Beenden geht auch im Hintergrund.
+/// - iOS drosselt zu häufige Updates. Deshalb: Updates nacheinander, neuester Stand gewinnt, Mindestabstand,
+///   und ein frischer Neustart, sobald die App im Vordergrund ist und die Live Activity "alt" oder "langsam" ist.
+@MainActor
+final class LiveActivityController: ObservableObject {
+    static let shared = LiveActivityController()
+
+    /// Zur Diagnose in der App sichtbar.
+    @Published private(set) var info = "–"
+    private(set) var lastUpdate: Date?
+    private(set) var lastLatency: TimeInterval?
+    private(set) var updateCount = 0
+    private(set) var activityStartedAt: Date?
+    private(set) var restartFailed = 0           // Neustarts, die iOS abgelehnt hat
+
+    private var activity: Activity<LyricsAttributes>?
+    private var cancellable: AnyCancellable?
+    private var observer: NSObjectProtocol?
+    private var lastState: LyricsAttributes.ContentState?
+    private var pending: ActivityContent<LyricsAttributes.ContentState>?
+    private var worker: Task<Void, Never>?
+    private var lastSent = Date.distantPast
+    private var lastRefreshAttempt = Date.distantPast
+    private var lastTrackID = ""
+    private var didColdStartReset = false
+    private var isRestarting = false
+    private var housekeeper: Task<Void, Never>?
+    private var workerID = 0
+    private var updateInFlightSince: Date?
+
+    /// Mindestabstand zwischen zwei Updates (schont iOS' Budget).
+    private let minInterval: TimeInterval = 2.0
+    /// Eine Live Activity gilt nach dieser Zeit als "alt" und wird beim nächsten Vordergrund-Moment erneuert.
+    private let maxAge: TimeInterval = 600
+    /// Antwortet iOS so lange nicht auf ein Update, gilt es als verloren und blockiert die nächsten nicht mehr.
+    private let updateTimeout: TimeInterval = 10
+    /// So lange dauert es etwa, bis ein gesendetes Update zu sehen ist.
+    private let renderDelay: TimeInterval = 0.3
+    /// Übliche Verspätung einer Zeile insgesamt (Erkennen + Sammeln + Anzeigen).
+    private let typicalDelay: TimeInterval = 0.6
+
+    private init() {}
+
+    func start() {
+        guard cancellable == nil else { return }
+        activity = Activity<LyricsAttributes>.activities.first(where: { $0.activityState == .active })
+        cancellable = LyricsEngine.shared.objectWillChange
+            .debounce(for: .milliseconds(150), scheduler: RunLoop.main)
+            .sink { [weak self] _ in self?.sync() }
+
+        observer = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.activated() }
+        }
+
+        housekeeper = Task { [weak self] in
+            while !Task.isCancelled {
+                self?.housekeeping()
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+
+    /// Löst hängende Updates.
+    private func housekeeping() {
+        if let since = updateInFlightSince, Date().timeIntervalSince(since) > updateTimeout {
+            updateInFlightSince = nil
+            workerID += 1                        // alter Worker beendet sich, falls er je zurückkommt
+            worker = nil
+            forceSync()
+        }
+    }
+
+    private func adopt(_ a: Activity<LyricsAttributes>) {
+        activity = a
+        activityStartedAt = Date()
+        updateCount = 0
+        lastLatency = nil
+        info = describe(a)
+    }
+
+    /// App kommt in den Vordergrund: beim ersten Mal nach App-Start immer frisch starten, danach nur wenn nötig.
+    private func activated() {
+        if !didColdStartReset {
+            didColdStartReset = true
+            restart()
+            return
+        }
+        let age = Date().timeIntervalSince(activityStartedAt ?? .distantPast)
+        let slow = (lastLatency ?? 0) > 2
+        if age > maxAge || slow || activity == nil {
+            restart()
+        } else {
+            forceSync()
+        }
+    }
+
+    /// Erzwingt eine Aktualisierung (auch wenn sich der Zustand nicht geändert hat).
+    func forceSync() {
+        lastState = nil
+        sync()
+    }
+
+    /// Startet eine frische Live Activity (App im Vordergrund).
+    func restart() {
+        Task { await performRestart() }
+    }
+
+    /// Erst die neue Live Activity starten, dann die alten beenden.
+    /// Lehnt iOS den Start ab, läuft die bisherige unverändert weiter.
+    @discardableResult
+    func performRestart() async -> Bool {
+        guard !isRestarting else { return false }
+        guard SpotifyAuth.shared.isLoggedIn else { end(); return false }
+        isRestarting = true
+        defer { isRestarting = false }
+
+        let existing = Activity<LyricsAttributes>.activities
+        let state = makeState()
+        do {
+            let new = try Activity<LyricsAttributes>.request(attributes: LyricsAttributes(),
+                                                             content: ActivityContent(state: state, staleDate: nil),
+                                                             pushType: nil)
+            pending = nil
+            adopt(new)
+            lastState = state
+            lastUpdate = Date()
+        } catch {
+            restartFailed += 1
+            info = "Neustart abgelehnt: \(error.localizedDescription)"
+            print("🚗 Live Activity Start-Fehler:", error)
+            return false
+        }
+        for a in existing { await a.end(nil, dismissalPolicy: .immediate) }
+        sync()
+        return true
+    }
+
+    private func describe(_ a: Activity<LyricsAttributes>) -> String {
+        switch a.activityState {
+        case .pending:   return "geplant"
+        case .active:    return "aktiv"
+        case .stale:     return "veraltet"
+        case .ended:     return "beendet"
+        case .dismissed: return "entfernt"
+        @unknown default: return "?"
+        }
+    }
+
+    /// Schalter "Karaoke-Modus" in der App (Standard: an).
+    private static var karaokeEnabled: Bool {
+        UserDefaults.standard.object(forKey: "karaoke") as? Bool ?? true
+    }
+
+    /// Aktuelle Zeile + Vorschau der nächsten Zeile (2 Zeilen im CarPlay).
+    private func makeState() -> LyricsAttributes.ContentState {
+        let e = LyricsEngine.shared
+
+        func text(_ k: Int) -> String? {
+            guard e.lines.indices.contains(k) else { return nil }
+            let t = e.lines[k].text
+            return t.isEmpty ? "♪" : t
+        }
+
+        switch e.status {
+        case .ok:
+            let i = e.currentIndex ?? -1
+            let timing = Self.karaokeEnabled ? e.lineTiming : nil
+            return .init(line: text(i) ?? "♪", more: text(i + 1) ?? "", title: e.title, artist: e.artist,
+                         lineStart: timing?.start, lineEnd: timing?.end, pausedAt: timing?.pausedAt)
+        case .loading:
+            return .init(line: "Lade Songtext …", more: "", title: e.title, artist: e.artist)
+        case .noLyrics:
+            return .init(line: "Kein Songtext gefunden", more: "", title: e.title, artist: e.artist)
+        case .idle, .loggedOut:
+            return .init(line: "Warte auf Musik …", more: "", title: "", artist: "")
+        }
+    }
+
+    private func sync() {
+        // Nur bei wirklicher Abmeldung beenden (nicht anhand des Engine-Status).
+        guard SpotifyAuth.shared.isLoggedIn else { end(); return }
+
+        if let a = activity, a.activityState != .active && a.activityState != .stale {
+            activity = nil
+            lastState = nil
+        }
+
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else {
+            info = "Live Activities sind in den iPhone-Einstellungen aus"
+            return
+        }
+
+        // Neuer Song im Vordergrund: Gelegenheit für eine frische Live Activity nutzen.
+        let e = LyricsEngine.shared
+        let trackID = e.title + "|" + e.artist
+        if trackID != lastTrackID {
+            lastTrackID = trackID
+            if activity != nil, !e.title.isEmpty, UIApplication.shared.applicationState == .active,
+               Date().timeIntervalSince(lastRefreshAttempt) > 120 {
+                lastRefreshAttempt = Date()
+                restart()
+                return
+            }
+        }
+
+        let state = makeState()
+        let content = ActivityContent(state: state, staleDate: nil)
+
+        // Noch keine Live Activity: starten (geht nur im Vordergrund)
+        guard activity != nil else {
+            guard UIApplication.shared.applicationState == .active else {
+                info = "wartet auf Vordergrund (App öffnen)"
+                return
+            }
+            if !isRestarting, Date().timeIntervalSince(lastRefreshAttempt) > 5 {
+                lastRefreshAttempt = Date()
+                restart()
+            }
+            return
+        }
+
+        guard state != lastState else { return }     // nur bei echter Änderung aktualisieren
+        lastState = state
+        push(content)
+    }
+
+    /// Passt den Karaoke-Balken an die Verspätung der Anzeige an: Er beginnt bei 0, wenn die Zeile zu sehen ist,
+    /// und ist voll, wenn die nächste Zeile zu sehen ist (die ja genauso verspätet ankommt).
+    private func alignBar(_ content: ActivityContent<LyricsAttributes.ContentState>) -> ActivityContent<LyricsAttributes.ContentState> {
+        var state = content.state
+        guard state.pausedAt == nil, let start = state.lineStart, let end = state.lineEnd else { return content }
+        let visible = Date().addingTimeInterval(renderDelay)
+        // Weit über die übliche Verspätung hinaus: Einstieg mitten in der Zeile (Spulen, Weiter, Neustart)
+        if visible.timeIntervalSince(start) < minInterval + typicalDelay { state.lineStart = max(start, visible) }
+        // Frühestens nach minInterval kann die nächste Zeile kommen
+        state.lineEnd = max(end.addingTimeInterval(typicalDelay), visible.addingTimeInterval(minInterval))
+        return ActivityContent(state: state, staleDate: content.staleDate)
+    }
+
+    /// Sendet Updates nacheinander mit Mindestabstand. Kommen währenddessen neue Zustände, wird nur der
+    /// neueste gesendet, damit die Anzeige zur aktuellen Stelle springt statt hinterherzulaufen.
+    private func push(_ content: ActivityContent<LyricsAttributes.ContentState>) {
+        pending = content
+        guard worker == nil else { return }
+        workerID += 1
+        let id = workerID
+        worker = Task { [weak self] in
+            while let s = self, s.workerID == id, s.pending != nil {
+                let wait = s.minInterval - Date().timeIntervalSince(s.lastSent)
+                if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+                guard s.workerID == id else { return }
+                guard let next = s.pending, let a = s.activity else { s.pending = nil; break }
+                s.pending = nil
+                let t0 = Date()
+                s.lastSent = t0
+                s.updateInFlightSince = t0
+                await a.update(s.alignBar(next))
+                guard s.workerID == id else { return }   // vom Wächter abgelöst
+                s.updateInFlightSince = nil
+                s.updateCount += 1
+                s.lastUpdate = Date()
+                s.lastLatency = Date().timeIntervalSince(t0)
+                s.info = s.describe(a)
+            }
+            if let s = self, s.workerID == id { s.worker = nil }
+        }
+    }
+
+    private func end() {
+        lastState = nil
+        pending = nil
+        info = "beendet (abgemeldet)"
+        activity = nil
+        Task {
+            for a in Activity<LyricsAttributes>.activities { await a.end(nil, dismissalPolicy: .immediate) }
+        }
+    }
+}

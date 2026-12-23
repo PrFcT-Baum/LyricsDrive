@@ -1,0 +1,27 @@
+name: App bauen
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/build_ipa.sh "${{ github.run_number }}"
+      - name: Als Release bereitstellen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: build-${{ github.run_number }}
+        run: gh release create "$TAG" build/LyricsDrive.ipa --target "$GITHUB_SHA" --title "LyricsDrive 1.0.${{ github.run_number }}" --generate-notes

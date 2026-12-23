@@ -1,0 +1,169 @@
+import SwiftUI
+import Combine
+import CarPlay
+
+/// Sagt iOS ausdrücklich, welche Klasse die CarPlay-Szene übernimmt.
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication,
+                     configurationForConnecting connectingSceneSession: UISceneSession,
+                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        print("🚗 Szene verbindet, Rolle:", connectingSceneSession.role.rawValue)
+
+        let config = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
+        if connectingSceneSession.role == .carTemplateApplication {
+            config.sceneClass = CPTemplateApplicationScene.self
+            config.delegateClass = CarPlaySceneDelegate.self
+        }
+        return config
+    }
+}
+
+@main
+struct LyricsDriveApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+
+    init() {
+        RestartLyricsIntent.handler = { await LiveActivityController.shared.performRestart() }
+        LyricsEngine.shared.start()
+        LiveActivityController.shared.start()
+        BackgroundKeepAlive.shared.applySavedSetting()
+    }
+
+    var body: some Scene { WindowGroup { ContentView() } }
+}
+
+/// iPhone-Oberfläche: Login, Vorschau, Offset, CarPlay-Anzeige und Hintergrund-Einstellungen mit Diagnose.
+struct ContentView: View {
+    @ObservedObject private var auth = SpotifyAuth.shared
+    @ObservedObject private var engine = LyricsEngine.shared
+    @ObservedObject private var keepAliveState = BackgroundKeepAlive.shared
+    @ObservedObject private var liveState = LiveActivityController.shared
+    @AppStorage("keepAlive") private var keepAlive = true
+    @AppStorage("keepAliveLocation") private var keepAliveLocation = true
+    @AppStorage("karaoke") private var karaoke = true
+    @AppStorage("keepScreenOn") private var keepScreenOn = false
+    @State private var error: String?
+
+    private var currentLine: String {
+        guard let i = engine.currentIndex, engine.lines.indices.contains(i) else { return "…" }
+        return engine.lines[i].text
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 20) {
+                Text("LyricsDrive").font(.largeTitle.bold())
+
+                if auth.isLoggedIn {
+                    VStack(spacing: 4) {
+                        Text(engine.title).font(.headline)
+                        Text(engine.artist).foregroundStyle(.secondary)
+                    }
+                    Text(currentLine)
+                        .font(.title2)
+                        .multilineTextAlignment(.center)
+                        .padding([.horizontal, .top])
+                    if karaoke {
+                        KaraokeBar(start: engine.lineTiming?.start, end: engine.lineTiming?.end,
+                                   pausedAt: engine.lineTiming?.pausedAt)
+                            .padding(.horizontal)
+                    }
+                    Toggle("Karaoke-Modus (mitlaufender Balken)", isOn: $karaoke)
+                        .font(.callout)
+                        .padding(.horizontal)
+                        .onChange(of: karaoke) { _, _ in
+                            LiveActivityController.shared.forceSync()
+                        }
+
+                    GroupBox("Offset (Timing)") {
+                        VStack(spacing: 8) {
+                            Text("\(engine.lyricsOffset, specifier: "%+.1f") Sekunden")
+                                .font(.title3.monospacedDigit())
+                            Stepper("Offset", value: $engine.lyricsOffset, in: -5...5, step: 0.1)
+                                .labelsHidden()
+                            Text("Plus = Text erscheint früher, Minus = später")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Button("Zurücksetzen (0,4 s)") { engine.lyricsOffset = 0.4 }
+                                .font(.caption)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+
+                    GroupBox("CarPlay-Anzeige (Live Activity)") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Zeigt die aktuelle und die nächste Zeile. iOS drosselt Live Activities, wenn sie zu oft aktualisiert werden. Falls sie einmal hängt: ↻ in der Anzeige (Sperrbildschirm) oder den Button hier antippen.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Button("Live Activity neu starten") {
+                                LiveActivityController.shared.restart()
+                            }
+                            .font(.caption)
+                            Toggle("Display anlassen (Neustart pro Lied klappt dann immer)", isOn: $keepScreenOn)
+                                .font(.caption)
+                                .onChange(of: keepScreenOn) { _, new in
+                                    UIApplication.shared.isIdleTimerDisabled = new
+                                }
+                        }
+                    }
+
+                    GroupBox("Hintergrund") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Toggle("Audio-Modus (stille Wiedergabe)", isOn: $keepAlive)
+                                .onChange(of: keepAlive) { _, new in
+                                    BackgroundKeepAlive.shared.setEnabled(new)
+                                }
+                            Toggle("Standort-Modus (zuverlässiger)", isOn: $keepAliveLocation)
+                                .onChange(of: keepAliveLocation) { _, new in
+                                    BackgroundKeepAlive.shared.setLocationEnabled(new)
+                                }
+                            Group {
+                                Text("Info.plist: audio " + (keepAliveState.infoPlistHasAudioMode ? "✓" : "FEHLT ✗")
+                                     + ", location " + (keepAliveState.infoPlistHasLocationMode ? "✓" : "FEHLT ✗"))
+                                Text("Audio: " + keepAliveState.status)
+                                Text("Standort: " + keepAliveState.locationStatus)
+                                TimelineView(.periodic(from: .now, by: 1)) { context in
+                                    let ok = engine.lastSuccess.map { Int(context.date.timeIntervalSince($0)) }
+                                    Text("Spotify-Abruf: "
+                                         + (ok.map { "OK vor \($0) s" } ?? "noch nie erfolgreich")
+                                         + (engine.lastError.map { " – \($0)" } ?? ""))
+                                }
+                                TimelineView(.periodic(from: .now, by: 1)) { context in
+                                    let secs = liveState.lastUpdate.map { Int(context.date.timeIntervalSince($0)) }
+                                    Text("Live Activity: " + liveState.info
+                                         + (secs.map { ", letztes Update vor \($0) s" } ?? "")
+                                         + (liveState.lastLatency.map { String(format: ", Dauer %.1f s", $0) } ?? ""))
+                                }
+                                TimelineView(.periodic(from: .now, by: 1)) { context in
+                                    let age = liveState.activityStartedAt.map { Int(context.date.timeIntervalSince($0) / 60) }
+                                    Text("Live Activity seit " + (age.map { "\($0) min" } ?? "–")
+                                         + ", Updates: \(liveState.updateCount)")
+                                }
+                                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                                    Text("App: " + (UIApplication.shared.applicationState == .active ? "Vordergrund" : "Hintergrund")
+                                         + " · Neustarts abgelehnt \(liveState.restartFailed)")
+                                }
+                            }
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Button("Abmelden", role: .destructive) { auth.logout() }
+                } else {
+                    Button("Mit Spotify verbinden") {
+                        Task {
+                            do { try await auth.login() }
+                            catch { self.error = error.localizedDescription }
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+
+                if let error { Text(error).font(.footnote).foregroundStyle(.red) }
+            }
+            .padding()
+        }
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = keepScreenOn }
+    }
+}

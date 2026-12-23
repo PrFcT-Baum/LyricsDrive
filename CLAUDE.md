@@ -1,0 +1,15 @@
+# LyricsDrive
+
+iOS-App, die Spotify-Songtexte als Live Activity zeigt (auch in CarPlay). Antworten und UI-Texte auf Deutsch.
+
+- `Carplay_Lyrics/`: App. `LyricsWidget/`: Live Activity. `LyricsAttributes.swift` gehört zu beiden Targets.
+- `LyricApp/`, `LyricAppExtension/` und `Carplay Lyrics.xcodeproj` sind alte Vorlagen und werden nicht gebaut.
+- In Cloud-Sitzungen (Linux) gibt es kein Xcode. Ob es baut, zeigt erst der GitHub-Workflow "App bauen".
+- Jeder Push auf `main` baut eine unsignierte IPA und legt sie unter Releases ab. Installiert wird sie mit SideStore.
+
+Regeln, die durch Tests entstanden sind:
+- iOS lässt Live Activities im Hintergrund nur über `RestartLyricsIntent` neu starten. Updates sind dort erlaubt.
+- Sparsam mit Live-Activity-Updates umgehen (etwa eins pro Zeile), sonst drosselt iOS. Der Karaoke-Balken läuft
+  deshalb über `ProgressView(timerInterval:)` von selbst.
+- Keine vorgeplanten Neustarts alle 12 Minuten: Das wollte der Nutzer ausdrücklich nicht.
+- CarPlay-Apps brauchen eine Freigabe von Apple. Die Berechtigung ist nur für Simulator-Builds eingetragen.
