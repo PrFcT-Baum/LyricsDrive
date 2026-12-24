@@ -15,4 +15,5 @@ Regeln, die durch Tests entstanden sind:
   deshalb über `ProgressView(timerInterval:)` von selbst.
 - Keine vorgeplanten Neustarts alle 12 Minuten: Das wollte der Nutzer ausdrücklich nicht.
 - CarPlay-Apps brauchen eine Freigabe von Apple. Die Berechtigung ist nur für Simulator-Builds eingetragen.
-  Die CarPlay-Ansicht soll nur neu starten, keine Lyrics zeigen. Ein CarPlay-Widget dafür wollte der Nutzer nicht.
+  Die CarPlay-Ansicht soll nur neu starten, keine Lyrics zeigen. Der Nutzer hat kein bezahltes
+  Entwicklerkonto, deshalb gibt es fürs Auto `RestartWidget` (CarPlay-Widget, braucht keine Freigabe).
