@@ -27,6 +27,7 @@ final class LiveActivityController: ObservableObject {
 
     private(set) var songNoticeCount = 0         // Mitteilungen für die Automation
     private(set) var intentRestartCount = 0      // Neustarts über Automation oder ↻
+    private(set) var cleanupInfo = "–"           // Ging die alte Live Activity beim letzten Neustart weg?
     @Published private(set) var noticeStatus = ""
 
     private var activity: Activity<LyricsAttributes>?
@@ -203,14 +204,27 @@ final class LiveActivityController: ObservableObject {
         }
     }
 
-    /// Erst die neue Live Activity starten, dann die alten beenden.
-    /// Lehnt iOS den Start ab, läuft die bisherige unverändert weiter.
+    /// Erst die alten Live Activities beenden, dann die neue starten. Andersherum bleibt CarPlay auf der alten,
+    /// hängenden stehen und man muss zur neuen wischen.
+    /// Lehnt iOS den Start ab, gibt es bis zum nächsten Neustart (nächstes Lied, ↻, App öffnen) keine Anzeige.
     @discardableResult
     func performRestart() async -> Bool {
         guard !isRestarting else { return false }
         guard SpotifyAuth.shared.isLoggedIn else { end(); return false }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else {
+            info = "Live Activities sind in den iPhone-Einstellungen aus"
+            return false
+        }
         isRestarting = true
         defer { isRestarting = false }
+
+        // Laufende Updates abbrechen, sie gehören noch zur alten Live Activity
+        workerID += 1
+        worker = nil
+        updateInFlightSince = nil
+        pending = nil
+        activity = nil
+        await endAllAndWait()
 
         let state = makeState()
         let score = Date().timeIntervalSinceReferenceDate
@@ -219,28 +233,44 @@ final class LiveActivityController: ObservableObject {
                                                              content: ActivityContent(state: state, staleDate: nil,
                                                                                       relevanceScore: score),
                                                              pushType: nil)
-            pending = nil
-            // Ein hängendes Update der alten Live Activity darf die neue nicht blockieren
-            workerID += 1
-            worker = nil
-            updateInFlightSince = nil
             relevance = score
             adopt(new)
             lastState = state
             lastUpdate = Date()
         } catch {
+            activityStartedAt = nil              // nächstes Lied darf die Automation sofort wieder anstoßen
+            lastState = nil
             restartFailed += 1
             info = "Neustart abgelehnt: \(error.localizedDescription)"
             print("🚗 Live Activity Start-Fehler:", error)
             return false
         }
         sync()
-        endLeftovers()
-        // Kurz warten, bis die alten weg sind (nach dem Intent kann iOS die App anhalten). Den Rest macht housekeeping().
-        for _ in 0..<15 where !leftovers().isEmpty {
-            try? await Task.sleep(for: .milliseconds(200))
-        }
         return true
+    }
+
+    /// Beendet alle Live Activities und wartet höchstens 3 s, bis iOS sie entfernt hat.
+    /// Was dann noch da ist, räumt housekeeping() später weg.
+    private func endAllAndWait() async {
+        func remaining() -> [Activity<LyricsAttributes>] {
+            Activity<LyricsAttributes>.activities.filter { $0.activityState != .dismissed }
+        }
+        let old = remaining()
+        guard !old.isEmpty else { cleanupInfo = "keine vorhanden"; return }
+        let t0 = Date()
+        lastCleanup = t0
+        for a in old {
+            Task { await a.end(nil, dismissalPolicy: .immediate) }
+        }
+        while !remaining().isEmpty, Date().timeIntervalSince(t0) < 3 {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        let left = remaining().count
+        cleanupInfo = left == 0
+            ? String(format: "nach %.1f s entfernt", Date().timeIntervalSince(t0))
+            : "\(left) nach 3 s noch da"
+        // Der Anzeige (CarPlay) Zeit geben, die alte wirklich auszublenden
+        try? await Task.sleep(for: .milliseconds(500))
     }
 
     private func describe(_ a: Activity<LyricsAttributes>) -> String {

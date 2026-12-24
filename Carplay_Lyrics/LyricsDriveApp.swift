@@ -173,6 +173,7 @@ struct ContentView: View {
                                 TimelineView(.periodic(from: .now, by: 1)) { _ in
                                     Text("App: " + (UIApplication.shared.applicationState == .active ? "Vordergrund" : "Hintergrund")
                                          + " · Neustarts abgelehnt \(liveState.restartFailed)")
+                                    Text("Alte Anzeige beim letzten Neustart: " + liveState.cleanupInfo)
                                 }
                             }
                             .font(.caption)
