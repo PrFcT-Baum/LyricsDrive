@@ -9,6 +9,8 @@ iOS-App, die Spotify-Songtexte als Live Activity zeigt (auch in CarPlay). Antwor
 
 Regeln, die durch Tests entstanden sind:
 - iOS lässt Live Activities im Hintergrund nur über `RestartLyricsIntent` neu starten. Updates sind dort erlaubt.
+- Neustart pro Lied im Hintergrund läuft deshalb über eine stille Mitteilung ("Neues Lied"), auf die eine
+  Kurzbefehle-Automation des Nutzers (iOS 27) mit `RestartLyricsIntent` reagiert. Titel nicht ändern: Er ist der Filter.
 - Sparsam mit Live-Activity-Updates umgehen (etwa eins pro Zeile), sonst drosselt iOS. Der Karaoke-Balken läuft
   deshalb über `ProgressView(timerInterval:)` von selbst.
 - Keine vorgeplanten Neustarts alle 12 Minuten: Das wollte der Nutzer ausdrücklich nicht.

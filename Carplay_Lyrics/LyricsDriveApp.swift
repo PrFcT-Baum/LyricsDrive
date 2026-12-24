@@ -23,7 +23,7 @@ struct LyricsDriveApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     init() {
-        RestartLyricsIntent.handler = { await LiveActivityController.shared.performRestart() }
+        RestartLyricsIntent.handler = { await LiveActivityController.shared.restartFromIntent() }
         LyricsEngine.shared.start()
         LiveActivityController.shared.start()
         BackgroundKeepAlive.shared.applySavedSetting()
@@ -41,6 +41,7 @@ struct ContentView: View {
     @AppStorage("keepAlive") private var keepAlive = true
     @AppStorage("keepAliveLocation") private var keepAliveLocation = true
     @AppStorage("karaoke") private var karaoke = true
+    @AppStorage("songNotice") private var songNotice = false
     @AppStorage("keepScreenOn") private var keepScreenOn = false
     @State private var error: String?
 
@@ -99,12 +100,39 @@ struct ContentView: View {
                                 LiveActivityController.shared.restart()
                             }
                             .font(.caption)
-                            Toggle("Display anlassen (Neustart pro Lied klappt dann immer)", isOn: $keepScreenOn)
+                            Toggle("Display anlassen (solange LyricsDrive offen ist, klappt der Neustart pro Lied von selbst)", isOn: $keepScreenOn)
                                 .font(.caption)
                                 .onChange(of: keepScreenOn) { _, new in
                                     UIApplication.shared.isIdleTimerDisabled = new
                                 }
                         }
+                    }
+
+                    GroupBox("Neustart bei jedem Lied") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Im Hintergrund darf LyricsDrive die Anzeige nicht selbst neu starten, eine Automation aber schon (ab iOS 27). LyricsDrive schickt dafür bei jedem neuen Lied eine lautlose Mitteilung.")
+                            Toggle("Mitteilung bei neuem Lied", isOn: $songNotice)
+                                .onChange(of: songNotice) { _, new in
+                                    guard new else { return }
+                                    Task {
+                                        if await !LiveActivityController.shared.requestNoticePermission() { songNotice = false }
+                                    }
+                                }
+                            Text("Einmal einrichten: Kurzbefehle → neue Automation → „Mitteilung“ → App LyricsDrive, Titel enthält „Neues Lied“ → Aktion „Lyrics neu starten“. Danach „Vor Ausführen bestätigen“ ausschalten und das Ausführen bei gesperrtem iPhone erlauben.")
+                                .foregroundStyle(.secondary)
+                            Button("Testen (Mitteilung in 8 Sekunden, App vorher verlassen)") {
+                                LiveActivityController.shared.testNotice()
+                            }
+                            .disabled(!songNotice)
+                            if !liveState.noticeStatus.isEmpty {
+                                Text(liveState.noticeStatus).foregroundStyle(.red)
+                            }
+                            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                                Text("Mitteilungen: \(liveState.songNoticeCount) · Neustarts über Automation oder ↻: \(liveState.intentRestartCount)")
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .font(.caption)
                     }
 
                     GroupBox("Hintergrund") {

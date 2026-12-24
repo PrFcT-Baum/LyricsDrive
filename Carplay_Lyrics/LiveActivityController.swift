@@ -2,12 +2,15 @@ import ActivityKit
 import Combine
 import Foundation
 import UIKit
+import UserNotifications
 
 /// Gehört NUR zur App. Startet/aktualisiert die Live Activity passend zur LyricsEngine.
 ///
 /// Wichtig:
 /// - iOS startet Live Activities nur, solange die App im Vordergrund ist (Ausnahme: RestartLyricsIntent).
 ///   Aktualisieren/Beenden geht auch im Hintergrund.
+/// - Neustart pro Lied im Hintergrund: Die App schickt eine stille Mitteilung, eine Kurzbefehle-Automation des
+///   Nutzers (iOS 27, Auslöser "Mitteilung") führt daraufhin RestartLyricsIntent aus.
 /// - iOS drosselt zu häufige Updates. Deshalb: Updates nacheinander, neuester Stand gewinnt, Mindestabstand,
 ///   und ein frischer Neustart, sobald die App im Vordergrund ist und die Live Activity "alt" oder "langsam" ist.
 @MainActor
@@ -22,6 +25,10 @@ final class LiveActivityController: ObservableObject {
     private(set) var activityStartedAt: Date?
     private(set) var restartFailed = 0           // Neustarts, die iOS abgelehnt hat
 
+    private(set) var songNoticeCount = 0         // Mitteilungen für die Automation
+    private(set) var intentRestartCount = 0      // Neustarts über Automation oder ↻
+    @Published private(set) var noticeStatus = ""
+
     private var activity: Activity<LyricsAttributes>?
     private var cancellable: AnyCancellable?
     private var observer: NSObjectProtocol?
@@ -30,6 +37,7 @@ final class LiveActivityController: ObservableObject {
     private var worker: Task<Void, Never>?
     private var lastSent = Date.distantPast
     private var lastRefreshAttempt = Date.distantPast
+    private var lastSongNotice = Date.distantPast
     private var lastTrackID = ""
     private var didColdStartReset = false
     private var isRestarting = false
@@ -114,6 +122,64 @@ final class LiveActivityController: ObservableObject {
     /// Startet eine frische Live Activity (App im Vordergrund).
     func restart() {
         Task { await performRestart() }
+    }
+
+    /// Einstieg für RestartLyricsIntent (↻-Knopf, Kurzbefehl, Automation bei neuem Lied).
+    func restartFromIntent() async -> Bool {
+        let ok = await performRestart()
+        if ok {
+            intentRestartCount += 1
+            UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+        }
+        return ok
+    }
+
+    // MARK: Neustart pro Lied im Hintergrund (über Mitteilung + Automation)
+
+    /// Schalter in der App (Standard: aus, weil dafür eine Automation eingerichtet sein muss).
+    private static var songNoticeEnabled: Bool { UserDefaults.standard.bool(forKey: "songNotice") }
+
+    /// Fragt nach der Erlaubnis für Mitteilungen. Ohne sie kann die Automation nicht auslösen.
+    func requestNoticePermission() async -> Bool {
+        let ok = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert])) ?? false
+        noticeStatus = ok ? "" : "Mitteilungen sind nicht erlaubt (Einstellungen → Apps → LyricsDrive → Mitteilungen)"
+        return ok
+    }
+
+    /// Neues Lied im Hintergrund: Automation anstoßen, außer die Live Activity ist noch frisch (schnelles Überspringen).
+    private func announceSong(_ e: LyricsEngine) {
+        guard Self.songNoticeEnabled,
+              Date().timeIntervalSince(activityStartedAt ?? .distantPast) > 60,
+              Date().timeIntervalSince(lastSongNotice) > 60 else { return }
+        lastSongNotice = Date()
+        postNotice(body: "\(e.title) – \(e.artist)", delay: nil)
+    }
+
+    /// Zum Ausprobieren: Die Mitteilung kommt verzögert, damit man vorher die App verlassen kann.
+    func testNotice() {
+        postNotice(body: "Test der Automation", delay: 8)
+    }
+
+    /// Ohne Ton und ohne das Display zu wecken. Der Titel ist der Filter der Automation, also nicht ändern.
+    private func postNotice(body: String, delay: TimeInterval?) {
+        let content = UNMutableNotificationContent()
+        content.title = "Neues Lied"
+        content.body = body
+        content.interruptionLevel = .passive
+        let trigger = delay.map { UNTimeIntervalNotificationTrigger(timeInterval: $0, repeats: false) }
+        // Neue Kennung pro Mitteilung, sonst wäre es nur die Änderung einer alten.
+        let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: trigger)
+        let center = UNUserNotificationCenter.current()
+        center.removeAllDeliveredNotifications()
+        Task {
+            do {
+                try await center.add(request)
+                songNoticeCount += 1
+                noticeStatus = ""
+            } catch {
+                noticeStatus = "Mitteilung fehlgeschlagen: \(error.localizedDescription)"
+            }
+        }
     }
 
     /// Erst die neue Live Activity starten, dann die alten beenden.
@@ -201,11 +267,12 @@ final class LiveActivityController: ObservableObject {
             return
         }
 
-        // Neuer Song im Vordergrund: Gelegenheit für eine frische Live Activity nutzen.
+        // Neuer Song: im Vordergrund direkt neu starten, im Hintergrund über die Automation.
         let e = LyricsEngine.shared
         let trackID = e.title + "|" + e.artist
         if trackID != lastTrackID {
             lastTrackID = trackID
+            if !e.title.isEmpty, UIApplication.shared.applicationState != .active { announceSong(e) }
             if activity != nil, !e.title.isEmpty, UIApplication.shared.applicationState == .active,
                Date().timeIntervalSince(lastRefreshAttempt) > 120 {
                 lastRefreshAttempt = Date()
