@@ -37,6 +37,9 @@ final class LiveActivityController: ObservableObject {
     private var worker: Task<Void, Never>?
     private var lastSent = Date.distantPast
     private var lastRefreshAttempt = Date.distantPast
+    /// Je neuer die Live Activity, desto höher: iOS soll die neueste vor einer noch sichtbaren alten zeigen.
+    private var relevance: Double = 0
+    private var lastCleanup = Date.distantPast
     private var lastSongNotice = Date.distantPast
     private var lastTrackID = ""
     private var didColdStartReset = false
@@ -79,13 +82,31 @@ final class LiveActivityController: ObservableObject {
         }
     }
 
-    /// Löst hängende Updates.
+    /// Löst hängende Updates und räumt alte Live Activities weg, die iOS nicht gleich entfernt hat.
     private func housekeeping() {
+        if !isRestarting, Date().timeIntervalSince(lastCleanup) > 10, !leftovers().isEmpty {
+            endLeftovers()
+        }
         if let since = updateInFlightSince, Date().timeIntervalSince(since) > updateTimeout {
             updateInFlightSince = nil
             workerID += 1                        // alter Worker beendet sich, falls er je zurückkommt
             worker = nil
             forceSync()
+        }
+    }
+
+    /// Alle Live Activities außer der aktuellen. Nur, wenn wir die aktuelle selbst gestartet haben:
+    /// Eine beim App-Start übernommene könnte gerade die alte, hängende sein.
+    private func leftovers() -> [Activity<LyricsAttributes>] {
+        guard let current = activity, activityStartedAt != nil else { return [] }
+        return Activity<LyricsAttributes>.activities.filter { $0.id != current.id && $0.activityState != .dismissed }
+    }
+
+    /// Jede in einer eigenen Task, damit eine hängende die anderen nicht aufhält.
+    private func endLeftovers() {
+        lastCleanup = Date()
+        for a in leftovers() {
+            Task { await a.end(nil, dismissalPolicy: .immediate) }
         }
     }
 
@@ -191,13 +212,19 @@ final class LiveActivityController: ObservableObject {
         isRestarting = true
         defer { isRestarting = false }
 
-        let existing = Activity<LyricsAttributes>.activities
         let state = makeState()
+        let score = Date().timeIntervalSinceReferenceDate
         do {
             let new = try Activity<LyricsAttributes>.request(attributes: LyricsAttributes(),
-                                                             content: ActivityContent(state: state, staleDate: nil),
+                                                             content: ActivityContent(state: state, staleDate: nil,
+                                                                                      relevanceScore: score),
                                                              pushType: nil)
             pending = nil
+            // Ein hängendes Update der alten Live Activity darf die neue nicht blockieren
+            workerID += 1
+            worker = nil
+            updateInFlightSince = nil
+            relevance = score
             adopt(new)
             lastState = state
             lastUpdate = Date()
@@ -207,8 +234,12 @@ final class LiveActivityController: ObservableObject {
             print("🚗 Live Activity Start-Fehler:", error)
             return false
         }
-        for a in existing { await a.end(nil, dismissalPolicy: .immediate) }
         sync()
+        endLeftovers()
+        // Kurz warten, bis die alten weg sind (nach dem Intent kann iOS die App anhalten). Den Rest macht housekeeping().
+        for _ in 0..<15 where !leftovers().isEmpty {
+            try? await Task.sleep(for: .milliseconds(200))
+        }
         return true
     }
 
@@ -282,7 +313,7 @@ final class LiveActivityController: ObservableObject {
         }
 
         let state = makeState()
-        let content = ActivityContent(state: state, staleDate: nil)
+        let content = ActivityContent(state: state, staleDate: nil, relevanceScore: relevance)
 
         // Noch keine Live Activity: starten (geht nur im Vordergrund)
         guard activity != nil else {
@@ -312,7 +343,7 @@ final class LiveActivityController: ObservableObject {
         if visible.timeIntervalSince(start) < minInterval + typicalDelay { state.lineStart = max(start, visible) }
         // Frühestens nach minInterval kann die nächste Zeile kommen
         state.lineEnd = max(end.addingTimeInterval(typicalDelay), visible.addingTimeInterval(minInterval))
-        return ActivityContent(state: state, staleDate: content.staleDate)
+        return ActivityContent(state: state, staleDate: content.staleDate, relevanceScore: content.relevanceScore)
     }
 
     /// Sendet Updates nacheinander mit Mindestabstand. Kommen währenddessen neue Zustände, wird nur der
