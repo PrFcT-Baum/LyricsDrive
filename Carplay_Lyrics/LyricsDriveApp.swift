@@ -96,9 +96,6 @@ struct ContentView: View {
                             Text("Zeigt die aktuelle und die nächste Zeile. iOS drosselt Live Activities, wenn sie zu oft aktualisiert werden. Falls sie einmal hängt: ↻ in der Anzeige (Sperrbildschirm) oder den Button hier antippen.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
-                            Text("Neustart im Auto: iPhone-Einstellungen → Allgemein → CarPlay → dein Auto → Widgets → „Lyrics neu starten“ hinzufügen.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
                             Button("Live Activity neu starten") {
                                 LiveActivityController.shared.restart()
                             }

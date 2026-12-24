@@ -4,7 +4,7 @@
 1. **Spotify Web API** (`/me/player/currently-playing`) liefert Titel, Künstler und Wiedergabeposition.
 2. **LRCLIB** (lrclib.net, frei nutzbar) liefert zeitsynchronisierte Songtexte. Spotifys eigene Lyrics sind über die öffentliche API nicht zugänglich.
 3. Die App pollt Spotify alle ~4 s und rechnet die Position dazwischen lokal weiter (Timer alle 0,25 s), daher bleibt die Anzeige flüssig und Spulen/Pause wird erkannt.
-4. Die aktuelle Zeile plus Kontext erscheint auf CarPlay als `CPListTemplate`.
+4. Die aktuelle Zeile erscheint als Live Activity, auch in CarPlay. Die CarPlay-App selbst (nur mit Freigabe von Apple) hat nur einen Knopf zum Neustarten.
 
 ## Einrichtung
 1. **Spotify**: https://developer.spotify.com/dashboard → App erstellen
