@@ -1,0 +1,235 @@
+package de.lyricsdrive
+
+import android.Manifest
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Typeface
+import android.os.Build
+import android.os.Bundle
+import android.view.Gravity
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.Switch
+import android.widget.TextView
+import java.util.Locale
+import kotlin.concurrent.thread
+import kotlin.math.roundToInt
+
+/** Oberfläche am Handy: Login, Songtext, Offset und Schalter. */
+class MainActivity : Activity() {
+    private lateinit var engine: LyricsEngine
+    private val listener: () -> Unit = { render() }
+    private var message: String? = null
+    private var visible = false
+
+    private lateinit var player: LinearLayout
+    private lateinit var loginButton: Button
+    private lateinit var song: TextView
+    private lateinit var previous: TextView
+    private lateinit var current: TextView
+    private lateinit var next: TextView
+    private lateinit var bar: ProgressBar
+    private lateinit var offset: TextView
+    private lateinit var runButton: Button
+    private lateinit var error: TextView
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        engine = LyricsEngine.get(this)
+        buildUi()
+        if (savedInstanceState == null) handleCallback(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleCallback(intent)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        visible = true
+        engine.listeners += listener
+        if (engine.auth.isLoggedIn) startLyrics()
+        render()
+        bar.post(animateBar)
+    }
+
+    override fun onStop() {
+        visible = false
+        engine.listeners -= listener
+        super.onStop()
+    }
+
+    // MARK: Login
+
+    private fun login() {
+        message = null
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, engine.auth.loginUri()))
+        } catch (_: ActivityNotFoundException) {
+            message = "Kein Browser für die Anmeldung gefunden"
+        }
+        render()
+    }
+
+    private fun handleCallback(intent: Intent) {
+        val uri = intent.data?.takeIf { it.scheme == "lyricsdrive" } ?: return
+        intent.data = null
+        message = "Anmeldung läuft …"
+        thread {
+            val result = runCatching { engine.auth.finishLogin(uri) }
+            runOnUiThread {
+                message = result.exceptionOrNull()?.let { "Anmeldung fehlgeschlagen: ${it.message}" }
+                if (result.isSuccess && visible) startLyrics()
+                render()
+            }
+        }
+    }
+
+    private fun startLyrics() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        LyricsService.start(this)
+    }
+
+    // MARK: Anzeige
+
+    private val animateBar = object : Runnable {
+        override fun run() {
+            if (!visible) return
+            bar.progress = (engine.lineProgress * 1000).toInt()
+            bar.postDelayed(this, 50)
+        }
+    }
+
+    private fun render() {
+        val loggedIn = engine.auth.isLoggedIn
+        loginButton.visibility = if (loggedIn) View.GONE else View.VISIBLE
+        player.visibility = if (loggedIn) View.VISIBLE else View.GONE
+        song.text = engine.song
+        previous.text = engine.previousLine
+        current.text = if (engine.isRunning) engine.currentLine else "Angehalten"
+        next.text = engine.nextLine
+        bar.visibility = if (engine.karaoke) View.VISIBLE else View.INVISIBLE
+        offset.text = String.format(Locale.GERMANY, "%+.1f Sekunden", engine.offset)
+        runButton.text = if (engine.isRunning) "Anzeige beenden" else "Anzeige starten"
+        error.text = message ?: engine.lastError ?: ""
+    }
+
+    private fun setKeepScreenOn(on: Boolean) {
+        val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        if (on) window.addFlags(flag) else window.clearFlags(flag)
+    }
+
+    private fun changeOffset(delta: Int) {
+        engine.offset = ((engine.offset * 10).roundToInt() + delta).coerceIn(-50, 50) / 10.0
+        render()
+    }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun label(parent: LinearLayout, size: Float, color: Int = WHITE, bold: Boolean = false, text: String = "") =
+        TextView(this).apply {
+            this.text = text
+            textSize = size
+            setTextColor(color)
+            gravity = Gravity.CENTER
+            if (bold) typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, dp(6), 0, dp(6))
+            parent.addView(this, LinearLayout.LayoutParams(-1, -2))
+        }
+
+    private fun button(parent: LinearLayout, text: String, onClick: () -> Unit) = Button(this).apply {
+        this.text = text
+        isAllCaps = false
+        setOnClickListener { onClick() }
+        parent.addView(this, LinearLayout.LayoutParams(-2, -2))
+    }
+
+    private fun toggle(parent: LinearLayout, text: String, on: Boolean, onChange: (Boolean) -> Unit) =
+        Switch(this).apply {
+            this.text = text
+            textSize = 16f
+            isChecked = on
+            minHeight = dp(48)
+            setOnCheckedChangeListener { _, value -> onChange(value) }
+            parent.addView(this, LinearLayout.LayoutParams(-1, -2))
+        }
+
+    private fun buildUi() {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(24), dp(24), dp(24), dp(24))
+        }
+        val scroll = ScrollView(this).apply { addView(root) }
+        if (Build.VERSION.SDK_INT >= 30) scroll.setOnApplyWindowInsetsListener { v, insets ->
+            val i = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            v.setPadding(i.left, i.top, i.right, i.bottom)
+            WindowInsets.CONSUMED
+        }
+
+        label(root, 30f, bold = true, text = "LyricsDrive")
+        loginButton = button(root, "Mit Spotify verbinden", ::login)
+        player = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        root.addView(player, LinearLayout.LayoutParams(-1, -2))
+
+        song = label(player, 15f, GRAY)
+        previous = label(player, 17f, GRAY).apply { minLines = 2; gravity = Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM }
+        current = label(player, 28f, bold = true).apply { minLines = 2 }
+        bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 1000 }
+        player.addView(bar, LinearLayout.LayoutParams(-1, dp(16)))
+        next = label(player, 20f, GRAY).apply { minLines = 2 }
+
+        runButton = button(player, "") {
+            if (engine.isRunning) LyricsService.stop(this) else startLyrics()
+        }
+
+        toggle(player, "Karaoke-Modus (mitlaufender Balken)", engine.karaoke) { engine.karaoke = it }
+        val prefs = getSharedPreferences("settings", MODE_PRIVATE)
+        val keepOn = prefs.getBoolean("keepScreenOn", false)
+        setKeepScreenOn(keepOn)
+        toggle(player, "Display anlassen", keepOn) {
+            prefs.edit().putBoolean("keepScreenOn", it).apply()
+            setKeepScreenOn(it)
+        }
+
+        label(player, 18f, bold = true, text = "Offset (Timing)")
+        val row = LinearLayout(this).apply { gravity = Gravity.CENTER }
+        player.addView(row, LinearLayout.LayoutParams(-1, -2))
+        button(row, "−") { changeOffset(-1) }.contentDescription = "Text später anzeigen"
+        offset = label(row, 18f).apply { layoutParams = LinearLayout.LayoutParams(dp(150), -2) }
+        button(row, "+") { changeOffset(1) }.contentDescription = "Text früher anzeigen"
+        label(player, 13f, GRAY, text = "Plus = Text erscheint früher, Minus = später")
+        button(player, "Zurücksetzen (0,4 s)") { engine.offset = LyricsEngine.DEFAULT_OFFSET; render() }
+
+        label(player, 18f, bold = true, text = "Android Auto")
+        label(player, 13f, GRAY, text = "Einmalig am Handy: Einstellungen von Android Auto öffnen, 10-mal auf „Version“ tippen, " +
+            "dann im Menü ⋮ → Entwicklereinstellungen „Unbekannte Quellen“ einschalten. " +
+            "Danach erscheint LyricsDrive im Auto bei den Medien-Apps. Die Musik läuft weiter über Spotify.")
+
+        button(player, "Abmelden") {
+            LyricsService.stop(this)
+            engine.auth.logout()
+            render()
+        }
+        error = label(root, 14f, 0xFFFF8A80.toInt())
+        setContentView(scroll)
+    }
+
+    private companion object {
+        const val WHITE = 0xFFFFFFFF.toInt()
+        const val GRAY = 0xFFB3B3B3.toInt()
+    }
+}

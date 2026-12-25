@@ -1,0 +1,222 @@
+package de.lyricsdrive
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.Executors
+import kotlin.math.max
+
+/**
+ * Fragt Spotify ab, rechnet die Position dazwischen lokal weiter und bestimmt die aktuelle Zeile.
+ * Gleiche Logik wie LyricsEngine.swift. Alles außer den Netzabfragen läuft auf dem Haupt-Thread.
+ */
+class LyricsEngine private constructor(context: Context) {
+    enum class Status { LOGGED_OUT, IDLE, LOADING, NO_LYRICS, OK }
+
+    val auth = SpotifyAuth(context)
+    private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private val main = Handler(Looper.getMainLooper())
+    private val pollExecutor = Executors.newSingleThreadExecutor()
+    private val lyricsExecutor = Executors.newCachedThreadPool()
+
+    /** Wird bei jeder sichtbaren Änderung (Zeile, Lied, Pause, Status) aufgerufen. */
+    val listeners = CopyOnWriteArraySet<() -> Unit>()
+
+    var status = Status.IDLE; private set
+    var title = ""; private set
+    var artist = ""; private set
+    var index = -1; private set
+    var isPlaying = false; private set
+    var isRunning = false; private set
+    var duration = 0.0; private set
+    var lastError: String? = null; private set
+    private var lines = emptyList<LyricLine>()
+
+    /** Positive Werte zeigen Zeilen früher an, negative später. */
+    var offset: Double = prefs.getFloat("offset", DEFAULT_OFFSET.toFloat()).toDouble()
+        set(value) { field = value; prefs.edit().putFloat("offset", value.toFloat()).apply(); tick() }
+    var karaoke: Boolean = prefs.getBoolean("karaoke", true)
+        set(value) { field = value; prefs.edit().putBoolean("karaoke", value).apply(); changed() }
+
+    private var trackKey: String? = null
+    private var anchorProgress = 0.0
+    private var anchorTime = 0.0
+    private var lastActive = 0.0
+    private var lastPoll = 0.0
+    private var mayPollEarly = false             // nicht, wenn Spotify bremst oder nichts läuft
+    private var generation = 0                   // verwirft Antworten von vor einem Stopp
+
+    private val pollTask = Runnable { poll() }
+    private val tickTask = object : Runnable {
+        override fun run() { tick(); main.postDelayed(this, 250) }
+    }
+
+    private fun now() = SystemClock.elapsedRealtime() / 1000.0
+
+    val position: Double
+        get() = anchorProgress + if (isPlaying) now() - anchorTime else 0.0
+
+    /** Fortschritt der aktuellen Zeile, 0...1. Bei der letzten Zeile bis zum Liedende. */
+    val lineProgress: Double
+        get() {
+            if (status != Status.OK) return 0.0
+            val start = lines.getOrNull(index)?.time ?: 0.0
+            val end = lines.getOrNull(index + 1)?.time ?: max(duration, start + 5)
+            return ((position + offset - start) / max(end - start, 0.1)).coerceIn(0.0, 1.0)
+        }
+
+    val currentLine: String
+        get() = when (status) {
+            Status.OK -> text(index) ?: "♪"
+            Status.LOADING -> "Lade Songtext …"
+            Status.NO_LYRICS -> "Kein Songtext gefunden"
+            Status.IDLE -> "Warte auf Musik …"
+            Status.LOGGED_OUT -> "Nicht angemeldet"
+        }
+    val nextLine: String get() = if (status == Status.OK) text(index + 1) ?: "" else ""
+    val previousLine: String get() = if (status == Status.OK) text(index - 1) ?: "" else ""
+    val song: String get() = if (title.isEmpty() || status == Status.IDLE) "" else "$title – $artist"
+
+    private fun text(i: Int) = lines.getOrNull(i)?.text?.ifEmpty { "♪" }
+
+    fun start() {
+        if (isRunning) return
+        isRunning = true
+        lastActive = now()
+        main.post(pollTask)
+        main.post(tickTask)
+        changed()
+    }
+
+    fun stop() {
+        if (!isRunning) return
+        isRunning = false
+        generation++
+        isPlaying = false
+        trackKey = null
+        title = ""; artist = ""
+        lines = emptyList(); index = -1
+        status = Status.IDLE
+        main.removeCallbacks(pollTask)
+        main.removeCallbacks(tickTask)
+        changed()
+    }
+
+    /** Fragt Spotify gleich noch einmal, z. B. nach Pause oder Weiter. */
+    fun pollIn(ms: Long) {
+        if (!isRunning) return
+        main.removeCallbacks(pollTask)
+        main.postDelayed(pollTask, ms)
+    }
+
+    private fun changed() = listeners.forEach { it() }
+
+    /** Bei jeder neuen Zeile und am Liedende: Läuft noch dasselbe Lied? Mindestabstand schont Spotifys Limit. */
+    private fun checkTrackNow() {
+        if (!mayPollEarly || now() - lastPoll < 2) return
+        mayPollEarly = false
+        pollIn(0)
+    }
+
+    private fun poll() {
+        mayPollEarly = false
+        if (!auth.isLoggedIn) {
+            status = Status.LOGGED_OUT
+            changed()
+            return pollIn(3000)
+        }
+        val gen = generation
+        pollExecutor.execute {
+            val result = runCatching { auth.currentlyPlaying() }
+            main.post {
+                if (gen != generation) return@post
+                lastPoll = now()
+                val wait = result.fold(::handle, ::handleError)
+                changed()
+                pollIn((wait * 1000).toLong())
+            }
+        }
+    }
+
+    private fun handleError(e: Throwable): Double {
+        if (e is RateLimited) {
+            lastError = "Spotify bremst, neuer Versuch in ${e.retryAfter.toInt()} s"
+            return e.retryAfter.coerceIn(1.0, 300.0)
+        }
+        lastError = e.message ?: e.javaClass.simpleName
+        return 5.0
+    }
+
+    private fun handle(pb: Playback?): Double {
+        lastError = null
+        if (status == Status.LOGGED_OUT) status = Status.IDLE
+        if (pb == null) {                        // Lücke (DJ-Ansage, Werbung, Songwechsel) oder nichts läuft
+            anchorProgress = position
+            anchorTime = now()
+            isPlaying = false
+            val idleFor = now() - lastActive
+            if (idleFor < 45) return 2.0
+            status = Status.IDLE
+            return if (idleFor < 1800) 8.0 else 20.0
+        }
+        lastActive = now()
+        anchorProgress = pb.progress
+        anchorTime = now()
+        isPlaying = pb.isPlaying
+        duration = pb.duration
+        if (pb.key != trackKey) {
+            trackKey = pb.key
+            title = pb.title
+            artist = pb.artists.joinToString(", ")
+            lines = emptyList(); index = -1
+            status = Status.LOADING
+            loadLyrics(pb)
+        } else if (status == Status.IDLE) {
+            status = if (lines.isEmpty()) Status.NO_LYRICS else Status.OK
+        }
+        mayPollEarly = true
+        return 4.0                               // spätestens; bei neuer Zeile früher
+    }
+
+    private fun loadLyrics(pb: Playback, attempt: Int = 1) {
+        val gen = generation
+        lyricsExecutor.execute {
+            val result = runCatching {
+                LrcLib.fetch(pb.title, pb.artists.firstOrNull() ?: "", pb.album, pb.duration.toInt())
+            }
+            main.post {
+                if (gen != generation || trackKey != pb.key) return@post
+                if (result.isFailure && attempt < 6) {      // z. B. Funkloch
+                    main.postDelayed({
+                        if (gen == generation && trackKey == pb.key) loadLyrics(pb, attempt + 1)
+                    }, 3000L * attempt)
+                    return@post
+                }
+                lines = result.getOrDefault(emptyList())
+                status = if (lines.isEmpty()) Status.NO_LYRICS else Status.OK
+                tick()
+                changed()
+            }
+        }
+    }
+
+    private fun tick() {
+        if (isPlaying && duration > 0 && position > duration) checkTrackNow()
+        if (status != Status.OK) return
+        val i = Lrc.indexAt(lines, position + offset)
+        if (i != index) {
+            index = i
+            changed()
+            checkTrackNow()
+        }
+    }
+
+    companion object {
+        const val DEFAULT_OFFSET = 0.4
+        private var instance: LyricsEngine? = null
+        fun get(context: Context) =
+            instance ?: LyricsEngine(context.applicationContext).also { instance = it }
+    }
+}

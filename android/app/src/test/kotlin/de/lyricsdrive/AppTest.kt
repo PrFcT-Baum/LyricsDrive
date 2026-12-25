@@ -1,0 +1,154 @@
+package de.lyricsdrive
+
+import android.app.Notification
+import android.app.NotificationManager
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.net.Uri
+import android.os.Looper
+import android.view.View
+import android.widget.TextView
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLStreamHandler
+
+/** Spielt den ganzen Ablauf mit nachgestellten Antworten von Spotify und LRCLIB durch. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w411dp-h891dp-xhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class AppTest {
+    private val context: Context get() = RuntimeEnvironment.getApplication()
+
+    @Before fun setUp() {
+        requests.clear()
+        progress = 11_000
+        playing = true
+        LyricsEngine::class.java.getDeclaredField("instance").apply { isAccessible = true }.set(null, null)
+    }
+
+    @After fun tearDown() = LyricsEngine.get(context).stop()
+
+    private fun login() {
+        val auth = LyricsEngine.get(context).auth
+        val state = auth.loginUri().getQueryParameter("state")
+        auth.finishLogin(Uri.parse("lyricsdrive://callback?code=abc&state=$state"))
+    }
+
+    private fun waitFor(what: String, condition: () -> Boolean) {
+        val end = System.nanoTime() + 10_000_000_000
+        while (!condition()) {
+            if (System.nanoTime() > end) throw AssertionError("Zeit abgelaufen: $what")
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun shot(view: View, name: String) {
+        val dir = System.getProperty("shots") ?: return
+        val b = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        view.draw(Canvas(b))
+        File(dir, "$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test fun loginMitFalschemStateWirdAbgelehnt() {
+        val auth = LyricsEngine.get(context).auth
+        auth.loginUri()
+        val r = runCatching { auth.finishLogin(Uri.parse("lyricsdrive://callback?code=abc&state=falsch")) }
+        assertTrue(r.exceptionOrNull() is IOException)
+        assertFalse(auth.isLoggedIn)
+    }
+
+    @Test fun mitteilungMediensitzungUndBeenden() {
+        login()
+        val engine = LyricsEngine.get(context)
+        val controller = Robolectric.buildService(LyricsService::class.java, Intent()).create().startCommand(0, 1)
+        val service = controller.get()
+        waitFor("Songtext") { engine.status == LyricsEngine.Status.OK && engine.index == 1 }
+
+        val n = shadowOf(context.getSystemService(NotificationManager::class.java)).getNotification(1)
+        assertEquals("Zweite Zeile", n.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("Dritte Zeile", n.extras.getString(Notification.EXTRA_TEXT))
+        assertEquals("Testlied – A, B", n.extras.getString(Notification.EXTRA_SUB_TEXT))
+        assertTrue(n.flags and Notification.FLAG_ONGOING_EVENT != 0)
+
+        assertTrue(engine.isPlaying)
+
+        playing = false
+        engine.pollIn(0)
+        waitFor("Pause") { !engine.isPlaying }
+
+        service.onStartCommand(Intent().setAction("stop"), 0, 2)
+        assertFalse(engine.isRunning)
+        assertTrue(shadowOf(service).isStoppedBySelf)
+        controller.destroy()
+    }
+
+    @Test fun oberflaeche() {
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup()
+        shot(a.get().window.decorView, "login")
+        a.pause().stop().destroy()
+
+        login()
+        val b = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val engine = LyricsEngine.get(context)
+        assertEquals(LyricsService::class.java.name, shadowOf(b.get()).nextStartedService.component!!.className)
+        engine.start()
+        waitFor("Songtext") { engine.status == LyricsEngine.Status.OK && engine.index == 1 }
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(60))
+        val texts = ArrayList<View>()
+        b.get().window.decorView.findViewsWithText(texts, "Zweite Zeile", View.FIND_VIEWS_WITH_TEXT)
+        assertEquals(1, texts.filterIsInstance<TextView>().size)
+        shot(b.get().window.decorView, "lyrics")
+        b.pause().stop().destroy()
+    }
+
+    companion object {
+        val requests = java.util.concurrent.CopyOnWriteArrayList<String>()
+        @Volatile var progress = 0
+        @Volatile var playing = true
+
+        private fun answer(url: String) = when {
+            "api/token" in url -> """{"access_token":"t","expires_in":3600,"refresh_token":"r"}"""
+            "currently-playing" in url -> """{"is_playing":$playing,"progress_ms":$progress,"currently_playing_type":"track",
+                "item":{"id":"1","name":"Testlied","duration_ms":200000,"artists":[{"name":"A"},{"name":"B"}],"album":{"name":"C"}}}"""
+            "lrclib" in url -> """{"syncedLyrics":"[00:05.00]Erste Zeile\n[00:10.00]Zweite Zeile\n[00:30.00]Dritte Zeile"}"""
+            else -> null
+        }
+
+        init {
+            URL.setURLStreamHandlerFactory { protocol ->
+                if (protocol != "https") null else object : URLStreamHandler() {
+                    override fun openConnection(u: URL) = object : HttpURLConnection(u) {
+                        private val body = answer(u.toString())
+                        override fun connect() {}
+                        override fun disconnect() {}
+                        override fun usingProxy() = false
+                        override fun getResponseCode() = if (body == null) 404 else 200
+                        override fun getInputStream(): InputStream { requests += u.toString(); return body!!.byteInputStream() }
+                        override fun getErrorStream(): InputStream? = null
+                        override fun getOutputStream() = java.io.ByteArrayOutputStream()
+                    }
+                }
+            }
+        }
+    }
+}

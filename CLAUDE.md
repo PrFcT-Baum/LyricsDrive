@@ -4,8 +4,12 @@ iOS-App, die Spotify-Songtexte als Live Activity zeigt (auch in CarPlay). Antwor
 
 - `Carplay_Lyrics/`: App. `LyricsWidget/`: Live Activity. `LyricsAttributes.swift` gehört zu beiden Targets.
 - `LyricApp/`, `LyricAppExtension/` und `Carplay Lyrics.xcodeproj` sind alte Vorlagen und werden nicht gebaut.
+- `android/`: eigenständige Android-App (Kotlin, ohne Bibliotheken) mit derselben Logik wie `LyricsEngine.swift`.
+  Mitteilung statt Live Activity, Mediensitzung für Android Auto statt CarPlay. Baut auch unter Linux:
+  `cd android && ./gradlew testReleaseUnitTest assembleRelease` (braucht das Android-SDK).
+  `privat.keystore` nicht ersetzen, sonst lassen sich Updates nicht über die alte App installieren.
 - In Cloud-Sitzungen (Linux) gibt es kein Xcode. Ob es baut, zeigt erst der GitHub-Workflow "App bauen".
-- Jeder Push auf `main` baut eine unsignierte IPA und legt sie unter Releases ab. Installiert wird sie mit SideStore.
+- Jeder Push auf `main` baut eine unsignierte IPA und eine APK und legt beide unter Releases ab. Die IPA wird mit SideStore installiert.
 
 Regeln, die durch Tests entstanden sind:
 - iOS lässt Live Activities im Hintergrund nur über `RestartLyricsIntent` neu starten. Updates sind dort erlaubt.

@@ -6,3 +6,7 @@ build/
 *.ipa
 *.mobileprovision
 *.p12
+.gradle/
+local.properties
+android/.kotlin/
+*.apk
