@@ -129,6 +129,9 @@ class AppTest {
         assertEquals(MusicSource.APPLE_MUSIC, engine.source)
         assertFalse(engine.isReady)
         shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(a.get().findViewById<android.widget.RadioButton>(2).isChecked)
+        assertFalse(a.get().findViewById<android.widget.RadioButton>(1).isChecked)
+        a.get().window.decorView.jumpDrawablesToCurrentState()       // Animation überspringen
         shot(a.get().window.decorView, "apple")
         Settings.Secure.putString(context.contentResolver, "enabled_notification_listeners",
             "x/.Y:de.lyricsdrive/de.lyricsdrive.MediaAccessService")
