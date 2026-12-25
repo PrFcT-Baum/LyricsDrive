@@ -1,6 +1,8 @@
 package de.lyricsdrive
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -33,6 +35,9 @@ class LyricsEngine private constructor(context: Context) {
     var isRunning = false; private set
     var duration = 0.0; private set
     var lastError: String? = null; private set
+    /** Albumcover, null solange keins da ist. */
+    var cover: Bitmap? = null; private set
+    private var trackSince = 0.0
     private var lines = emptyList<LyricLine>()
 
     /** Positive Werte zeigen Zeilen früher an, negative später. */
@@ -111,6 +116,7 @@ class LyricsEngine private constructor(context: Context) {
         isPlaying = false
         trackKey = null
         title = ""; artist = ""
+        cover = null
         lines = emptyList(); index = -1
         status = Status.IDLE
         main.removeCallbacks(pollTask)
@@ -189,13 +195,41 @@ class LyricsEngine private constructor(context: Context) {
             artist = pb.artists.joinToString(", ")
             lines = emptyList(); index = -1
             status = Status.LOADING
+            cover = null
+            trackSince = now()
             loadLyrics(pb)
+            pb.coverUrl?.let { loadCover(it, pb.key) }
         } else if (status == Status.IDLE) {
             status = if (lines.isEmpty()) Status.NO_LYRICS else Status.OK
         }
+        pb.cover?.let(::takeCover)
         mayPollEarly = true
         // Apple Music wird lokal gelesen und kennt kein Limit. Spotify: spätestens; bei neuer Zeile früher
         return if (source == MusicSource.APPLE_MUSIC) 1.0 else 4.0
+    }
+
+    /** Apple Music reicht das Bild oft erst kurz nach dem Titel nach, bis dahin steht dort evtl. noch das alte. */
+    private fun takeCover(b: Bitmap) {
+        val old = cover
+        if (old == null || (now() - trackSince < 10 && !old.sameAs(b))) cover = b
+    }
+
+    private fun loadCover(url: String, key: String, attempt: Int = 1) {
+        val gen = generation
+        lyricsExecutor.execute {
+            val image = runCatching { Http.bytes(url).let { BitmapFactory.decodeByteArray(it, 0, it.size) } }.getOrNull()
+            main.post {
+                if (gen != generation || trackKey != key) return@post
+                if (image != null) {
+                    cover = image
+                    changed()
+                } else if (attempt < 4) {
+                    main.postDelayed({
+                        if (gen == generation && trackKey == key) loadCover(url, key, attempt + 1)
+                    }, 3000L * attempt)
+                }
+            }
+        }
     }
 
     private fun loadLyrics(pb: Playback, attempt: Int = 1) {

@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.media.MediaMetadata
 import android.net.Uri
 import android.os.Looper
 import android.provider.Settings
@@ -93,12 +94,19 @@ class AppTest {
 
         assertTrue(engine.isPlaying)
 
+        waitFor("Cover") { engine.cover != null }
+        val meta = service.buildMetadata()
+        assertEquals("Zweite Zeile", meta.getString(MediaMetadata.METADATA_KEY_TITLE))
+        assertEquals("Dritte Zeile", meta.getString(MediaMetadata.METADATA_KEY_ARTIST))
+        assertEquals(300, meta.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART).width)
+
         playing = false
         engine.pollIn(0)
         waitFor("Pause") { !engine.isPlaying }
 
         service.onStartCommand(Intent().setAction("stop"), 0, 2)
         assertFalse(engine.isRunning)
+        assertEquals(null, engine.cover)
         assertTrue(shadowOf(service).isStoppedBySelf)
         controller.destroy()
     }
@@ -147,10 +155,16 @@ class AppTest {
         private fun answer(url: String) = when {
             "api/token" in url -> """{"access_token":"t","expires_in":3600,"refresh_token":"r"}"""
             "currently-playing" in url -> """{"is_playing":$playing,"progress_ms":$progress,"currently_playing_type":"track",
-                "item":{"id":"1","name":"Testlied","duration_ms":200000,"artists":[{"name":"A"},{"name":"B"}],"album":{"name":"C"}}}"""
+                "item":{"id":"1","name":"Testlied","duration_ms":200000,"artists":[{"name":"A"},{"name":"B"}],"album":{"name":"C","images":[
+                {"url":"https://i.scdn.co/640","width":640},{"url":"https://i.scdn.co/300","width":300},{"url":"https://i.scdn.co/64","width":64}]}}}"""
             "lrclib" in url -> """{"syncedLyrics":"[00:05.00]Erste Zeile\n[00:10.00]Zweite Zeile\n[00:30.00]Dritte Zeile"}"""
+            "i.scdn.co" in url -> ""
             else -> null
         }
+
+        private fun png(size: Int) = java.io.ByteArrayOutputStream().also {
+            Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it)
+        }.toByteArray()
 
         init {
             URL.setURLStreamHandlerFactory { protocol ->
@@ -161,7 +175,11 @@ class AppTest {
                         override fun disconnect() {}
                         override fun usingProxy() = false
                         override fun getResponseCode() = if (body == null) 404 else 200
-                        override fun getInputStream(): InputStream { requests += u.toString(); return body!!.byteInputStream() }
+                        override fun getInputStream(): InputStream { 
+                            requests += u.toString()
+                            if (u.host == "i.scdn.co") return png(u.path.drop(1).toInt()).inputStream()
+                            return body!!.byteInputStream()
+                        }
                         override fun getErrorStream(): InputStream? = null
                         override fun getOutputStream() = java.io.ByteArrayOutputStream()
                     }

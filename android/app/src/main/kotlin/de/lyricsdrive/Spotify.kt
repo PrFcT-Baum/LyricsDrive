@@ -2,6 +2,7 @@ package de.lyricsdrive
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.SystemClock
 import android.util.Base64
@@ -15,6 +16,7 @@ class RateLimited(val retryAfter: Double) : IOException("Spotify bremst (429)")
 data class Playback(
     val key: String, val title: String, val artists: List<String>, val album: String?,
     val duration: Double, val progress: Double, val isPlaying: Boolean,
+    val coverUrl: String? = null, val cover: Bitmap? = null,     // Spotify liefert eine Adresse, Apple Music das Bild
 )
 
 /** OAuth (Authorization Code + PKCE). Das Token liegt im privaten Speicher der App (ohne Backup). */
@@ -114,7 +116,15 @@ class SpotifyAuth(context: Context) {
                 duration = item.getLong("duration_ms") / 1000.0,
                 progress = o.optLong("progress_ms", 0) / 1000.0,
                 isPlaying = o.optBoolean("is_playing", true),
+                coverUrl = coverUrl(item.optJSONObject("album")),
             )
+        }
+
+        /** Das kleinste Bild ab 300 Pixeln, sonst das größte. */
+        private fun coverUrl(album: JSONObject?): String? {
+            val a = album?.optJSONArray("images") ?: return null
+            val images = (0 until a.length()).map(a::getJSONObject).sortedBy { it.optInt("width") }
+            return (images.firstOrNull { it.optInt("width") >= 300 } ?: images.lastOrNull())?.getString("url")
         }
 
         private fun randomString() = base64Url(ByteArray(48).also(SecureRandom()::nextBytes))

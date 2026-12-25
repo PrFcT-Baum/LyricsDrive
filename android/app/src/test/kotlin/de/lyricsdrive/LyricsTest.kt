@@ -1,5 +1,6 @@
 package de.lyricsdrive
 
+import android.graphics.Bitmap
 import android.media.MediaMetadata
 import android.media.session.PlaybackState
 import org.junit.Assert.assertEquals
@@ -41,6 +42,9 @@ class LyricsTest {
         assertEquals(Playback("Lied|A|200", "Lied", listOf("A"), "C", 200.0, 12.0, true),
             AppleMusic.playback(meta, state(PlaybackState.STATE_PLAYING), 7_000))
         assertEquals(10.0, AppleMusic.playback(meta, state(PlaybackState.STATE_PAUSED), 7_000)!!.progress, 0.0)
+        val art = Bitmap.createBitmap(300, 300, Bitmap.Config.ARGB_8888)
+        val withArt = MediaMetadata.Builder(meta).putBitmap(MediaMetadata.METADATA_KEY_ART, art).build()
+        assertEquals(300, AppleMusic.playback(withArt, null, 0)!!.cover!!.width)
         assertNull(AppleMusic.playback(null, null, 0))
     }
 

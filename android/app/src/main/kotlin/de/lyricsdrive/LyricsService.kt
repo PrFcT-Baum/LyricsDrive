@@ -32,7 +32,7 @@ class LyricsService : MediaBrowserService() {
     private val notifications get() = getSystemService(NotificationManager::class.java)
     private val listener: () -> Unit = { update() }
     private var lastNotification: List<Any>? = null
-    private var lastMetadata: List<Any>? = null
+    private var lastMetadata: List<Any?>? = null
     private var lastKeySent = 0L
     private var barTaskScheduled = false
 
@@ -152,15 +152,10 @@ class LyricsService : MediaBrowserService() {
 
     /** Android Auto zeigt Titel und Interpret groß an: Dort stehen die aktuelle und die nächste Zeile. */
     private fun updateSession() {
-        val meta = listOf<Any>(engine.currentLine, engine.nextLine, engine.song, engine.duration)
+        val meta = listOf(engine.currentLine, engine.nextLine, engine.song, engine.duration, engine.cover)
         if (meta != lastMetadata) {
             lastMetadata = meta
-            session.setMetadata(MediaMetadata.Builder()
-                .putString(MediaMetadata.METADATA_KEY_TITLE, engine.currentLine)
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, engine.nextLine.ifEmpty { engine.song })
-                .putString(MediaMetadata.METADATA_KEY_ALBUM, engine.song)
-                .putLong(MediaMetadata.METADATA_KEY_DURATION, (engine.duration * 1000).toLong())
-                .build())
+            session.setMetadata(buildMetadata())
         }
         session.setPlaybackState(PlaybackState.Builder()
             .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
@@ -169,6 +164,16 @@ class LyricsService : MediaBrowserService() {
             .setState(if (engine.isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
                 (engine.position * 1000).toLong(), if (engine.isPlaying) 1f else 0f)
             .build())
+    }
+
+    internal fun buildMetadata(): MediaMetadata {
+        val b = MediaMetadata.Builder()
+            .putString(MediaMetadata.METADATA_KEY_TITLE, engine.currentLine)
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, engine.nextLine.ifEmpty { engine.song })
+            .putString(MediaMetadata.METADATA_KEY_ALBUM, engine.song)
+            .putLong(MediaMetadata.METADATA_KEY_DURATION, (engine.duration * 1000).toLong())
+        engine.cover?.let { b.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) }
+        return b.build()
     }
 
     private fun openApp() = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),

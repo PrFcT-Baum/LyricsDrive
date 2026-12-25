@@ -72,6 +72,18 @@ object Http {
         }
     }
 
+    fun bytes(url: String): ByteArray {
+        val c = URL(url).openConnection() as HttpURLConnection
+        try {
+            c.connectTimeout = 8000
+            c.readTimeout = 8000
+            if (c.responseCode != 200) throw IOException("Bild nicht ladbar (${c.responseCode})")
+            return c.inputStream.use { it.readBytes() }
+        } finally {
+            c.disconnect()
+        }
+    }
+
     fun query(params: Map<String, String>) =
         params.entries.joinToString("&") { "${it.key}=${URLEncoder.encode(it.value, "UTF-8")}" }
 }

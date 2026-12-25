@@ -42,7 +42,8 @@ class AppleMusic(private val context: Context) {
             var position = state?.position ?: 0
             if (playing) position += ((now - state!!.lastPositionUpdateTime) * state.playbackSpeed).toLong()
             return Playback("$title|$artist|${duration.toInt()}", title, listOf(artist),
-                meta.getString(MediaMetadata.METADATA_KEY_ALBUM), duration, position.coerceAtLeast(0) / 1000.0, playing)
+                meta.getString(MediaMetadata.METADATA_KEY_ALBUM), duration, position.coerceAtLeast(0) / 1000.0, playing,
+                cover = meta.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: meta.getBitmap(MediaMetadata.METADATA_KEY_ART))
         }
     }
 }
