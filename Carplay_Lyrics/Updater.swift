@@ -55,13 +55,19 @@ final class Updater: ObservableObject {
             let (data, resp) = try await URLSession.shared.data(for: req)
             guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
             let release = try JSONDecoder().decode(Release.self, from: data)
-            guard release.tag_name.hasPrefix("build-"), let build = Int(release.tag_name.dropFirst(6)),
-                  let asset = release.assets.first(where: { $0.name == "LyricsDrive.ipa" }),
-                  asset.browser_download_url.hasPrefix("https://github.com/\(Self.repo)/"),
+            guard release.tag_name.hasPrefix("build-"), let build = Int(release.tag_name.dropFirst(6))
+            else { throw URLError(.cannotParseResponse) }
+            // IPA und APK erscheinen getrennt: Fehlt die IPA noch, gibt es für das iPhone noch kein Update
+            guard build > currentBuild, let asset = release.assets.first(where: { $0.name == "LyricsDrive.ipa" }) else {
+                available = nil
+                status = "LyricsDrive ist aktuell"
+                return
+            }
+            guard asset.browser_download_url.hasPrefix("https://github.com/\(Self.repo)/"),
                   let url = URL(string: asset.browser_download_url)
             else { throw URLError(.cannotParseResponse) }
-            available = build > currentBuild ? Update(build: build, url: url) : nil
-            status = available == nil ? "LyricsDrive ist aktuell" : ""
+            available = Update(build: build, url: url)
+            status = ""
         } catch {
             status = "Update-Suche nicht möglich: \(error.localizedDescription)"
         }

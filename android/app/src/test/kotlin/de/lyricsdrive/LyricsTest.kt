@@ -56,6 +56,7 @@ class LyricsTest {
         assertEquals(Update(12, "https://github.com/PrFcT-Baum/LyricsDrive-Downloads/a"), Updater.parse(release("build-12"), 9))
         assertNull(Updater.parse(release("build-9"), 9))
         assertNull(Updater.parse(release("build-8"), 9))
+        assertNull(Updater.parse("""{"tag_name":"build-12","assets":[]}""", 9))
         assertTrue(runCatching { Updater.parse(release("build-12", "fremd/repo"), 9) }.isFailure)
     }
 

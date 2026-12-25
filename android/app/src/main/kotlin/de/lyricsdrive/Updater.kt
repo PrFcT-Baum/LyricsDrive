@@ -53,7 +53,8 @@ object Updater {
         val assets = o.getJSONArray("assets")
         val url = (0 until assets.length()).map(assets::getJSONObject)
             .firstOrNull { it.getString("name") == "LyricsDrive.apk" }?.getString("browser_download_url")
-        if (url == null || !url.startsWith("https://github.com/$REPO/")) throw IOException("Keine APK im Release")
+            ?: return null           // IPA und APK erscheinen getrennt, die APK fehlt noch
+        if (!url.startsWith("https://github.com/$REPO/")) throw IOException("Unerwartete Download-Adresse")
         return if (build > currentBuild) Update(build, url) else null
     }
 
