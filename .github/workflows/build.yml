@@ -20,7 +20,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: scripts/build_ipa.sh "${{ github.run_number }}"
+      # Andere Branches lassen sich von Hand bauen (nur prüfen, kein Release)
       - name: Als Release bereitstellen
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: build-${{ github.run_number }}
@@ -41,7 +43,8 @@ jobs:
           distribution: temurin
           java-version: 21
       - run: ./gradlew testReleaseUnitTest assembleRelease -PbuildNumber=${{ github.run_number }}
-      - env:
+      - if: github.ref == 'refs/heads/main'
+        env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp app/build/outputs/apk/release/app-release.apk LyricsDrive.apk

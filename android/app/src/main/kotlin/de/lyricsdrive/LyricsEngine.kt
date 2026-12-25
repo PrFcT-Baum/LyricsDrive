@@ -16,6 +16,7 @@ class LyricsEngine private constructor(context: Context) {
     enum class Status { LOGGED_OUT, IDLE, LOADING, NO_LYRICS, OK }
 
     val auth = SpotifyAuth(context)
+    private val appleMusic = AppleMusic(context)
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
     private val main = Handler(Looper.getMainLooper())
     private val pollExecutor = Executors.newSingleThreadExecutor()
@@ -39,6 +40,19 @@ class LyricsEngine private constructor(context: Context) {
         set(value) { field = value; prefs.edit().putFloat("offset", value.toFloat()).apply(); tick() }
     var karaoke: Boolean = prefs.getBoolean("karaoke", true)
         set(value) { field = value; prefs.edit().putBoolean("karaoke", value).apply(); changed() }
+
+    var source: MusicSource = MusicSource.entries.find { it.name == prefs.getString("source", null) } ?: MusicSource.SPOTIFY
+        set(value) {
+            if (field == value) return
+            field = value
+            prefs.edit().putString("source", value.name).apply()
+            lastError = null
+            if (isRunning) { stop(); start() } else changed()
+        }
+
+    /** Angemeldet (Spotify) bzw. Zugriff erlaubt (Apple Music)? */
+    val isReady: Boolean
+        get() = if (source == MusicSource.SPOTIFY) auth.isLoggedIn else appleMusic.hasAccess
 
     private var trackKey: String? = null
     private var anchorProgress = 0.0
@@ -73,7 +87,7 @@ class LyricsEngine private constructor(context: Context) {
             Status.LOADING -> "Lade Songtext …"
             Status.NO_LYRICS -> "Kein Songtext gefunden"
             Status.IDLE -> "Warte auf Musik …"
-            Status.LOGGED_OUT -> "Nicht angemeldet"
+            Status.LOGGED_OUT -> "Nicht verbunden"
         }
     val nextLine: String get() = if (status == Status.OK) text(index + 1) ?: "" else ""
     val previousLine: String get() = if (status == Status.OK) text(index - 1) ?: "" else ""
@@ -122,14 +136,17 @@ class LyricsEngine private constructor(context: Context) {
 
     private fun poll() {
         mayPollEarly = false
-        if (!auth.isLoggedIn) {
+        if (!isReady) {
             status = Status.LOGGED_OUT
             changed()
             return pollIn(3000)
         }
         val gen = generation
+        val from = source
         pollExecutor.execute {
-            val result = runCatching { auth.currentlyPlaying() }
+            val result = runCatching {
+                if (from == MusicSource.SPOTIFY) auth.currentlyPlaying() else appleMusic.currentlyPlaying()
+            }
             main.post {
                 if (gen != generation) return@post
                 lastPoll = now()
@@ -177,7 +194,8 @@ class LyricsEngine private constructor(context: Context) {
             status = if (lines.isEmpty()) Status.NO_LYRICS else Status.OK
         }
         mayPollEarly = true
-        return 4.0                               // spätestens; bei neuer Zeile früher
+        // Apple Music wird lokal gelesen und kennt kein Limit. Spotify: spätestens; bei neuer Zeile früher
+        return if (source == MusicSource.APPLE_MUSIC) 1.0 else 4.0
     }
 
     private fun loadLyrics(pb: Playback, attempt: Int = 1) {

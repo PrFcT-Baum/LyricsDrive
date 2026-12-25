@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
@@ -15,6 +16,8 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
@@ -31,6 +34,8 @@ class MainActivity : Activity() {
 
     private lateinit var player: LinearLayout
     private lateinit var loginButton: Button
+    private lateinit var accessHint: TextView
+    private lateinit var logoutButton: Button
     private lateinit var song: TextView
     private lateinit var previous: TextView
     private lateinit var current: TextView
@@ -56,7 +61,7 @@ class MainActivity : Activity() {
         super.onStart()
         visible = true
         engine.listeners += listener
-        if (engine.auth.isLoggedIn) startLyrics()
+        if (engine.isReady) startLyrics()
         render()
         bar.post(animateBar)
     }
@@ -71,6 +76,10 @@ class MainActivity : Activity() {
 
     private fun login() {
         message = null
+        if (engine.source == MusicSource.APPLE_MUSIC) {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            return
+        }
         try {
             startActivity(Intent(Intent.ACTION_VIEW, engine.auth.loginUri()))
         } catch (_: ActivityNotFoundException) {
@@ -111,7 +120,11 @@ class MainActivity : Activity() {
     }
 
     private fun render() {
-        val loggedIn = engine.auth.isLoggedIn
+        val loggedIn = engine.isReady
+        val spotify = engine.source == MusicSource.SPOTIFY
+        loginButton.text = "Mit ${engine.source.label} verbinden"
+        accessHint.visibility = if (loggedIn || spotify) View.GONE else View.VISIBLE
+        logoutButton.visibility = if (spotify) View.VISIBLE else View.GONE
         loginButton.visibility = if (loggedIn) View.GONE else View.VISIBLE
         player.visibility = if (loggedIn) View.VISIBLE else View.GONE
         song.text = engine.song
@@ -178,7 +191,28 @@ class MainActivity : Activity() {
         }
 
         label(root, 30f, bold = true, text = "LyricsDrive")
-        loginButton = button(root, "Mit Spotify verbinden", ::login)
+        val sources = RadioGroup(this).apply { orientation = LinearLayout.HORIZONTAL }
+        MusicSource.entries.forEach { s ->
+            sources.addView(RadioButton(this).apply {
+                id = s.ordinal + 1
+                text = s.label
+                textSize = 16f
+                minHeight = dp(48)
+                setPadding(dp(4), 0, dp(16), 0)
+            })
+        }
+        sources.check(engine.source.ordinal + 1)
+        sources.setOnCheckedChangeListener { _, id ->
+            message = null
+            engine.source = MusicSource.entries[id - 1]
+            if (engine.isReady) startLyrics()
+            render()
+        }
+        root.addView(sources, LinearLayout.LayoutParams(-2, -2))
+        loginButton = button(root, "", ::login)
+        accessHint = label(root, 14f, GRAY, text = "Schalte in der Liste „LyricsDrive“ ein. Android nennt das Benachrichtigungszugriff; " +
+            "LyricsDrive liest damit nur, welches Lied in Apple Music läuft.\n\n" +
+            "Ist der Schalter gesperrt: Einstellungen → Apps → LyricsDrive → ⋮ → „Eingeschränkte Einstellungen zulassen“, dann noch einmal.")
         player = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -217,9 +251,9 @@ class MainActivity : Activity() {
         label(player, 18f, bold = true, text = "Android Auto")
         label(player, 13f, GRAY, text = "Einmalig am Handy: Einstellungen von Android Auto öffnen, 10-mal auf „Version“ tippen, " +
             "dann im Menü ⋮ → Entwicklereinstellungen „Unbekannte Quellen“ einschalten. " +
-            "Danach erscheint LyricsDrive im Auto bei den Medien-Apps. Die Musik läuft weiter über Spotify.")
+            "Danach erscheint LyricsDrive im Auto bei den Medien-Apps. Die Musik läuft weiter über Spotify oder Apple Music.")
 
-        button(player, "Abmelden") {
+        logoutButton = button(player, "Abmelden") {
             LyricsService.stop(this)
             engine.auth.logout()
             render()

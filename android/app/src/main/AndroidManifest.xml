@@ -43,5 +43,16 @@
                 <action android:name="android.media.browse.MediaBrowserService" />
             </intent-filter>
         </service>
+
+        <!-- Benachrichtigungszugriff: nur nötig, um das laufende Lied aus Apple Music zu lesen -->
+        <service
+            android:name=".MediaAccessService"
+            android:exported="true"
+            android:label="LyricsDrive"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

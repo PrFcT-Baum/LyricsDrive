@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.net.Uri
 import android.os.Looper
+import android.provider.Settings
 import android.view.View
 import android.widget.TextView
 import org.junit.After
@@ -119,6 +120,20 @@ class AppTest {
         assertEquals(1, texts.filterIsInstance<TextView>().size)
         shot(b.get().window.decorView, "lyrics")
         b.pause().stop().destroy()
+    }
+
+    @Test fun appleMusicBrauchtZugriff() {
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val engine = LyricsEngine.get(context)
+        a.get().findViewById<View>(2).performClick()
+        assertEquals(MusicSource.APPLE_MUSIC, engine.source)
+        assertFalse(engine.isReady)
+        shadowOf(Looper.getMainLooper()).idle()
+        shot(a.get().window.decorView, "apple")
+        Settings.Secure.putString(context.contentResolver, "enabled_notification_listeners",
+            "x/.Y:de.lyricsdrive/de.lyricsdrive.MediaAccessService")
+        assertTrue(engine.isReady)
+        a.pause().stop().destroy()
     }
 
     companion object {

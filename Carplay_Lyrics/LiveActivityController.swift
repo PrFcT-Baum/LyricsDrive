@@ -210,7 +210,7 @@ final class LiveActivityController: ObservableObject {
     @discardableResult
     func performRestart() async -> Bool {
         guard !isRestarting else { return false }
-        guard SpotifyAuth.shared.isLoggedIn else { end(); return false }
+        guard MusicSelection.shared.isReady else { end(); return false }
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
             info = "Live Activities sind in den iPhone-Einstellungen aus"
             return false
@@ -316,7 +316,7 @@ final class LiveActivityController: ObservableObject {
 
     private func sync() {
         // Nur bei wirklicher Abmeldung beenden (nicht anhand des Engine-Status).
-        guard SpotifyAuth.shared.isLoggedIn else { end(); return }
+        guard MusicSelection.shared.isReady else { end(); return }
 
         if let a = activity, a.activityState != .active && a.activityState != .stale {
             activity = nil

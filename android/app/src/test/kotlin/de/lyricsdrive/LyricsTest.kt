@@ -1,5 +1,7 @@
 package de.lyricsdrive
 
+import android.media.MediaMetadata
+import android.media.session.PlaybackState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -29,6 +31,17 @@ class LyricsTest {
             "item":{"id":"x","name":"Lied","duration_ms":200000,"artists":[{"name":"A"},{"name":"B"}],"album":{"name":"C"}}}""")
         assertEquals(Playback("x", "Lied", listOf("A", "B"), "C", 200.0, 1.5, true), pb)
         assertNull(SpotifyAuth.parsePlayback("""{"is_playing":true,"currently_playing_type":"ad","item":null}"""))
+    }
+
+    @Test fun appleMusicPosition() {
+        val meta = MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, "Lied")
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, "A").putString(MediaMetadata.METADATA_KEY_ALBUM, "C")
+            .putLong(MediaMetadata.METADATA_KEY_DURATION, 200_000).build()
+        fun state(s: Int) = PlaybackState.Builder().setState(s, 10_000, 1f, 5_000).build()
+        assertEquals(Playback("Lied|A|200", "Lied", listOf("A"), "C", 200.0, 12.0, true),
+            AppleMusic.playback(meta, state(PlaybackState.STATE_PLAYING), 7_000))
+        assertEquals(10.0, AppleMusic.playback(meta, state(PlaybackState.STATE_PAUSED), 7_000)!!.progress, 0.0)
+        assertNull(AppleMusic.playback(null, null, 0))
     }
 
     @Test fun formularKodierung() {

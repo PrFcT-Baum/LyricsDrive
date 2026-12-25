@@ -192,13 +192,28 @@ final class LyricsEngine: ObservableObject {
         pollSleep?.cancel()
     }
 
+    /// Andere Musikquelle gewählt oder Zugriff erlaubt: von vorn anfangen und gleich nachfragen.
+    func sourceChanged() {
+        lyricsTask?.cancel()
+        trackKey = nil
+        title = ""; artist = ""
+        lines = []; currentIndex = nil; lineTiming = nil
+        isPlaying = false
+        lastError = nil; lastSuccess = nil
+        lastActive = Date()
+        status = MusicSelection.shared.isReady ? .idle : .loggedOut
+        pollSleep?.cancel()
+    }
+
     private func poll() async -> TimeInterval {
         mayPollEarly = false
         defer { lastPoll = Date() }
-        guard SpotifyAuth.shared.isLoggedIn else { status = .loggedOut; return 3 }
+        let source = MusicSelection.shared.source
+        guard MusicSelection.shared.isReady else { status = .loggedOut; return 3 }
         if status == .loggedOut { status = .idle }
         do {
-            let playback = try await SpotifyAPI.currentlyPlaying()
+            let playback = try await MusicSelection.shared.currentlyPlaying()
+            guard source == MusicSelection.shared.source else { return 0 }   // währenddessen umgeschaltet
             lastSuccess = Date()
             lastError = nil
 
@@ -228,7 +243,8 @@ final class LyricsEngine: ObservableObject {
                 status = lines.isEmpty ? .noLyrics : .ok     // gleicher Song läuft nach Pause weiter
             }
             mayPollEarly = true
-            return 4                                           // spätestens; bei neuer Zeile früher
+            // Apple Music wird lokal gelesen und kennt kein Limit. Spotify: spätestens; bei neuer Zeile früher
+            return source == .appleMusic ? 1 : 4
         } catch let e as RateLimited {
             lastError = "Spotify bremst (429), neuer Versuch in \(Int(e.retryAfter)) s"
             return min(max(e.retryAfter, 1), 300)

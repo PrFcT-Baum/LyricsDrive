@@ -23,7 +23,7 @@ import android.view.KeyEvent
 
 /**
  * Gegenstück zur Live Activity: laufende Mitteilung (Sperrbildschirm) und Mediensitzung für Android Auto.
- * Die Musik spielt weiter Spotify; hier wird kein Ton abgespielt und kein Audio-Fokus angefordert.
+ * Die Musik spielt weiter Spotify oder Apple Music; hier wird kein Ton abgespielt und kein Audio-Fokus angefordert.
  */
 class LyricsService : MediaBrowserService() {
     private lateinit var engine: LyricsEngine
@@ -56,7 +56,7 @@ class LyricsService : MediaBrowserService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(NOTIFICATION, buildNotification())     // muss nach startForegroundService immer kommen
-        if (intent?.action == ACTION_STOP || !engine.auth.isLoggedIn) {
+        if (intent?.action == ACTION_STOP || !engine.isReady) {
             end()
             return START_NOT_STICKY
         }
@@ -89,7 +89,7 @@ class LyricsService : MediaBrowserService() {
 
     /** Start aus Android Auto. Verbietet Android den Vordergrunddienst, hält die Verbindung zum Auto den Dienst am Leben. */
     private fun beginFromCar() {
-        if (engine.isRunning || !engine.auth.isLoggedIn) return
+        if (engine.isRunning || !engine.isReady) return
         begin()
         try { start(this) } catch (_: IllegalStateException) { }
     }
@@ -176,7 +176,7 @@ class LyricsService : MediaBrowserService() {
 
     // MARK: Bedienung aus dem Auto
 
-    /** Reicht Tasten an die App weiter, die gerade wirklich Musik spielt (Spotify). */
+    /** Reicht Tasten an die App weiter, die gerade wirklich Musik spielt. */
     private inner class SessionCallback : MediaSession.Callback() {
         override fun onPlay() {
             beginFromCar()
@@ -209,7 +209,7 @@ class LyricsService : MediaBrowserService() {
 
     override fun onLoadChildren(parentId: String, result: Result<MutableList<MediaItem>>) {
         val item = MediaDescription.Builder().setMediaId("lyrics").setTitle("Songtext anzeigen")
-            .setSubtitle(if (engine.auth.isLoggedIn) "Läuft zur Musik von Spotify" else "Bitte zuerst am Handy anmelden")
+            .setSubtitle(if (engine.isReady) "Läuft zur Musik von ${engine.source.label}" else "Bitte zuerst am Handy verbinden")
             .build()
         result.sendResult(mutableListOf(MediaItem(item, MediaItem.FLAG_PLAYABLE)))
     }

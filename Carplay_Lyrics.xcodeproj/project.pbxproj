@@ -389,6 +389,7 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Carplay-Lyrics-Info.plist";
+				INFOPLIST_KEY_NSAppleMusicUsageDescription = "LyricsDrive liest, welches Lied gerade in Apple Music läuft, um den passenden Songtext zu zeigen.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = Test;
 				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -425,6 +426,7 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Carplay-Lyrics-Info.plist";
+				INFOPLIST_KEY_NSAppleMusicUsageDescription = "LyricsDrive liest, welches Lied gerade in Apple Music läuft, um den passenden Songtext zu zeigen.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = Test;
 				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;

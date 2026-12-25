@@ -35,6 +35,8 @@ struct LyricsDriveApp: App {
 /// iPhone-Oberfläche: Login, Vorschau, Offset, CarPlay-Anzeige und Hintergrund-Einstellungen mit Diagnose.
 struct ContentView: View {
     @ObservedObject private var auth = SpotifyAuth.shared
+    @ObservedObject private var music = MusicSelection.shared
+    @ObservedObject private var appleMusic = AppleMusic.shared
     @ObservedObject private var engine = LyricsEngine.shared
     @ObservedObject private var keepAliveState = BackgroundKeepAlive.shared
     @ObservedObject private var liveState = LiveActivityController.shared
@@ -55,7 +57,12 @@ struct ContentView: View {
             VStack(spacing: 20) {
                 Text("LyricsDrive").font(.largeTitle.bold())
 
-                if auth.isLoggedIn {
+                Picker("Musikquelle", selection: $music.source) {
+                    ForEach(MusicSource.allCases) { Text($0.name).tag($0) }
+                }
+                .pickerStyle(.segmented)
+
+                if music.isReady {
                     VStack(spacing: 4) {
                         Text(engine.title).font(.headline)
                         Text(engine.artist).foregroundStyle(.secondary)
@@ -155,7 +162,7 @@ struct ContentView: View {
                                 Text("Standort: " + keepAliveState.locationStatus)
                                 TimelineView(.periodic(from: .now, by: 1)) { context in
                                     let ok = engine.lastSuccess.map { Int(context.date.timeIntervalSince($0)) }
-                                    Text("Spotify-Abruf: "
+                                    Text("Abruf \(music.source.name): "
                                          + (ok.map { "OK vor \($0) s" } ?? "noch nie erfolgreich")
                                          + (engine.lastError.map { " – \($0)" } ?? ""))
                                 }
@@ -181,7 +188,21 @@ struct ContentView: View {
                         }
                     }
 
-                    Button("Abmelden", role: .destructive) { auth.logout() }
+                    if music.source == .spotify {
+                        Button("Abmelden", role: .destructive) { auth.logout() }
+                    }
+                } else if music.source == .appleMusic {
+                    if appleMusic.isDenied {
+                        Text("Der Zugriff ist nicht erlaubt. Einstellungen → Apps → LyricsDrive → „Medien & Apple Music“ einschalten.")
+                            .multilineTextAlignment(.center)
+                        Button("Einstellungen öffnen") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                        }
+                        .buttonStyle(.borderedProminent)
+                    } else {
+                        Button("Mit Apple Music verbinden") { Task { await appleMusic.requestAccess() } }
+                            .buttonStyle(.borderedProminent)
+                    }
                 } else {
                     Button("Mit Spotify verbinden") {
                         Task {
