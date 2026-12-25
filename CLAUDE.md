@@ -13,6 +13,8 @@ iOS-App, die Songtexte zu Spotify oder Apple Music als Live Activity zeigt (auch
 
 - Musikquelle wählbar: Spotify (Web API) oder Apple Music. Apple Music auf iOS über `MPMusicPlayerController`, nicht MusicKit
   (bräuchte ein bezahltes Konto); auf Android über die Mediensitzung der App (Benachrichtigungszugriff).
+- Android Auto: Schriftgröße und Layout bestimmt das Auto. Weil der Tacho (z. B. BMW iDrive 8.5) lange Titel abschneidet, teilt
+  `CarLines` lange Zeilen nur für die Mediensitzung auf (`carWidth`, in der App einstellbar). Handy-Anzeige bleibt ungeteilt.
 - Updates in der App: Beide Apps fragen das öffentliche Repo `PrFcT-Baum/LyricsDrive-Downloads` nach dem neuesten Release
   (`build-N`, N = Build-Nummer). `scripts/release.sh` füllt es, Secret `DOWNLOADS_TOKEN` (nur Schreibrecht dort).
   IPA und APK erscheinen unabhängig voneinander; fehlt die eigene Datei noch, melden die Apps kein Update.

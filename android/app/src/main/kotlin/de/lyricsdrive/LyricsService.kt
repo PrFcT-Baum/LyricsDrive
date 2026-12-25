@@ -150,9 +150,9 @@ class LyricsService : MediaBrowserService() {
         return b.build()
     }
 
-    /** Android Auto zeigt Titel und Interpret groß an: Dort stehen die aktuelle und die nächste Zeile. */
+    /** Android Auto zeigt Titel und Interpret groß an: Dort stehen die aktuelle und die nächste (Teil-)Zeile. */
     private fun updateSession() {
-        val meta = listOf(engine.currentLine, engine.nextLine, engine.song, engine.duration, engine.cover)
+        val meta = listOf(engine.carLines, engine.song, engine.duration, engine.cover)
         if (meta != lastMetadata) {
             lastMetadata = meta
             session.setMetadata(buildMetadata())
@@ -167,9 +167,10 @@ class LyricsService : MediaBrowserService() {
     }
 
     internal fun buildMetadata(): MediaMetadata {
+        val (line, next) = engine.carLines
         val b = MediaMetadata.Builder()
-            .putString(MediaMetadata.METADATA_KEY_TITLE, engine.currentLine)
-            .putString(MediaMetadata.METADATA_KEY_ARTIST, engine.nextLine.ifEmpty { engine.song })
+            .putString(MediaMetadata.METADATA_KEY_TITLE, line)
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, next.ifEmpty { engine.song })
             .putString(MediaMetadata.METADATA_KEY_ALBUM, engine.song)
             .putLong(MediaMetadata.METADATA_KEY_DURATION, (engine.duration * 1000).toLong())
         engine.cover?.let { b.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) }

@@ -59,6 +59,11 @@ class LyricsEngine private constructor(context: Context) {
     val isReady: Boolean
         get() = if (source == MusicSource.SPOTIFY) auth.isLoggedIn else appleMusic.hasAccess
 
+    /** So viele Zeichen passen im Auto in eine Zeile. 0 = nicht aufteilen. */
+    var carWidth: Int = prefs.getInt("carWidth", DEFAULT_CAR_WIDTH)
+        set(value) { field = value; prefs.edit().putInt("carWidth", value).apply(); tick(); changed() }
+    private var carPart = 0
+
     private var trackKey: String? = null
     private var anchorProgress = 0.0
     private var anchorTime = 0.0
@@ -96,6 +101,20 @@ class LyricsEngine private constructor(context: Context) {
         }
     val nextLine: String get() = if (status == Status.OK) text(index + 1) ?: "" else ""
     val previousLine: String get() = if (status == Status.OK) text(index - 1) ?: "" else ""
+    /** Fürs Auto: aktueller Teil der Zeile und was danach kommt (Rest der Zeile oder nächste Zeile). */
+    val carLines: Pair<String, String>
+        get() {
+            val parts = CarLines.split(currentLine, carWidth)
+            val part = carPart.coerceAtMost(parts.size - 1)
+            return parts[part] to (parts.getOrNull(part + 1) ?: CarLines.split(nextLine, carWidth).first())
+        }
+
+    private fun currentCarPart(): Int {
+        val line = lines.getOrNull(index) ?: return 0
+        val end = lines.getOrNull(index + 1)?.time ?: max(duration, line.time + 5)
+        return CarLines.partAt(CarLines.split(line.text, carWidth), position + offset - line.time, end - line.time)
+    }
+
     val song: String get() = if (title.isEmpty() || status == Status.IDLE) "" else "$title – $artist"
 
     private fun text(i: Int) = lines.getOrNull(i)?.text?.ifEmpty { "♪" }
@@ -258,15 +277,19 @@ class LyricsEngine private constructor(context: Context) {
         if (isPlaying && duration > 0 && position > duration) checkTrackNow()
         if (status != Status.OK) return
         val i = Lrc.indexAt(lines, position + offset)
-        if (i != index) {
-            index = i
+        val newLine = i != index
+        index = i
+        val part = currentCarPart()
+        if (newLine || part != carPart) {
+            carPart = part
             changed()
-            checkTrackNow()
         }
+        if (newLine) checkTrackNow()
     }
 
     companion object {
         const val DEFAULT_OFFSET = 0.4
+        const val DEFAULT_CAR_WIDTH = 24
         private var instance: LyricsEngine? = null
         fun get(context: Context) =
             instance ?: LyricsEngine(context.applicationContext).also { instance = it }

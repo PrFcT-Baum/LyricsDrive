@@ -60,6 +60,27 @@ class LyricsTest {
         assertTrue(runCatching { Updater.parse(release("build-12", "fremd/repo"), 9) }.isFailure)
     }
 
+    @Test fun autoZeilenAufteilen() {
+        assertEquals(listOf("Kurze Zeile"), CarLines.split("Kurze Zeile", 24))
+        assertEquals(listOf("Die Straße glänzt im", "Abendlicht vor mir"), CarLines.split("Die Straße glänzt im Abendlicht vor mir", 24))
+        assertEquals(listOf("Donaudampfschifffahrt", "ahoi"), CarLines.split("Donaudampfschifffahrt ahoi", 12))
+        assertEquals(1, CarLines.split("Eine wirklich sehr lange Zeile ohne Aufteilung", 0).size)
+        val long = "Und wenn der ganze Himmel über uns zusammenfällt dann fahren wir einfach weiter"
+        for (max in 12..60) {
+            val parts = CarLines.split(long, max)
+            assertEquals(long, parts.joinToString(" "))
+            assertTrue(parts.all { it.length <= maxOf(max, "zusammenfällt".length) })
+        }
+    }
+
+    @Test fun autoTeilNachZeit() {
+        val parts = listOf("a".repeat(20), "b".repeat(20))
+        assertEquals(0, CarLines.partAt(parts, -1.0, 4.0))
+        assertEquals(0, CarLines.partAt(parts, 1.9, 4.0))
+        assertEquals(1, CarLines.partAt(parts, 2.0, 4.0))
+        assertEquals(1, CarLines.partAt(parts, 2.5, 60.0))      // lange Pause danach: nicht bis zur Hälfte warten
+    }
+
     @Test fun formularKodierung() {
         assertEquals("q=a+%26+b%C3%BC", Http.query(mapOf("q" to "a & bü")))
     }

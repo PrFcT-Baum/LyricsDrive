@@ -45,6 +45,8 @@ class MainActivity : Activity() {
     private lateinit var next: TextView
     private lateinit var bar: ProgressBar
     private lateinit var offset: TextView
+    private lateinit var carWidth: TextView
+    private lateinit var carWidthRow: View
     private lateinit var runButton: Button
     private lateinit var error: TextView
 
@@ -155,6 +157,8 @@ class MainActivity : Activity() {
         next.text = engine.nextLine
         bar.visibility = if (engine.karaoke) View.VISIBLE else View.INVISIBLE
         offset.text = String.format(Locale.GERMANY, "%+.1f Sekunden", engine.offset)
+        carWidth.text = "${engine.carWidth} Zeichen"
+        carWidthRow.visibility = if (engine.carWidth > 0) View.VISIBLE else View.GONE
         runButton.text = if (engine.isRunning) "Anzeige beenden" else "Anzeige starten"
         error.text = message ?: engine.lastError ?: ""
     }
@@ -166,6 +170,11 @@ class MainActivity : Activity() {
 
     private fun changeOffset(delta: Int) {
         engine.offset = ((engine.offset * 10).roundToInt() + delta).coerceIn(-50, 50) / 10.0
+        render()
+    }
+
+    private fun changeCarWidth(delta: Int) {
+        engine.carWidth = (engine.carWidth + delta).coerceIn(12, 60)
         render()
     }
 
@@ -272,6 +281,17 @@ class MainActivity : Activity() {
         button(player, "Zurücksetzen (0,4 s)") { engine.offset = LyricsEngine.DEFAULT_OFFSET; render() }
 
         label(player, 18f, bold = true, text = "Android Auto")
+        toggle(player, "Lange Zeilen aufteilen (Tacho)", engine.carWidth > 0) {
+            engine.carWidth = if (it) LyricsEngine.DEFAULT_CAR_WIDTH else 0
+            render()
+        }
+        val carRow = LinearLayout(this).apply { gravity = Gravity.CENTER }
+        carWidthRow = carRow
+        player.addView(carRow, LinearLayout.LayoutParams(-1, -2))
+        button(carRow, "−") { changeCarWidth(-2) }.contentDescription = "Kürzere Zeilen"
+        carWidth = label(carRow, 18f).apply { layoutParams = LinearLayout.LayoutParams(dp(150), -2) }
+        button(carRow, "+") { changeCarWidth(2) }.contentDescription = "Längere Zeilen"
+        label(player, 13f, GRAY, text = "Wird Text im Tacho abgeschnitten: weniger Zeichen einstellen. Ist noch Platz: mehr.")
         label(player, 13f, GRAY, text = "Einmalig am Handy: Einstellungen von Android Auto öffnen, 10-mal auf „Version“ tippen, " +
             "dann im Menü ⋮ → Entwicklereinstellungen „Unbekannte Quellen“ einschalten. " +
             "Danach erscheint LyricsDrive im Auto bei den Medien-Apps. Die Musik läuft weiter über Spotify oder Apple Music.")

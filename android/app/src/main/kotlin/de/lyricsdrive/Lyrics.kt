@@ -48,6 +48,47 @@ object Lrc {
     }
 }
 
+/**
+ * Zeilen fürs Auto. Schmale Anzeigen wie der Tacho schneiden lange Zeilen ab, und die Schriftgröße bestimmt das Auto.
+ * Deshalb werden lange Zeilen in etwa gleich lange Teile zerlegt, die nacheinander erscheinen.
+ */
+object CarLines {
+    /** Teilt nur zwischen Wörtern. Ein einzelnes zu langes Wort bleibt ganz. */
+    fun split(text: String, max: Int): List<String> {
+        if (max <= 0 || text.length <= max) return listOf(text)
+        val words = text.split(" ").filter { it.isNotEmpty() }
+        val count = wrap(words, max).size
+        // Schmalste Breite mit gleich vielen Teilen: vermeidet ein einzelnes Wort am Ende
+        return (1..max).firstNotNullOf { w -> wrap(words, w).takeIf { it.size == count } }
+    }
+
+    private fun wrap(words: List<String>, width: Int): List<String> {
+        val out = mutableListOf<String>()
+        for (word in words) {
+            val last = out.lastOrNull()
+            if (last != null && last.length + 1 + word.length <= width) out[out.size - 1] = "$last $word" else out += word
+        }
+        return out
+    }
+
+    /** Welcher Teil gerade gesungen wird, geschätzt nach Textlänge. */
+    fun partAt(parts: List<String>, elapsed: Double, available: Double): Int {
+        val total = parts.sumOf { it.length }
+        if (parts.size < 2 || total == 0) return 0
+        // Nach der Zeile kommt oft eine Pause ohne Gesang, sonst erschiene der Rest viel zu spät
+        val singing = minOf(available, total * SECONDS_PER_CHAR)
+        var before = 0
+        var part = 0
+        for (i in parts.indices) {
+            if (elapsed >= singing * before / total) part = i
+            before += parts[i].length
+        }
+        return part
+    }
+
+    private const val SECONDS_PER_CHAR = 0.12
+}
+
 class HttpResult(val code: Int, val body: String, val retryAfter: Double?)
 
 object Http {

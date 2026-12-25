@@ -58,7 +58,7 @@ class AppTest {
         val end = System.nanoTime() + 10_000_000_000
         while (!condition()) {
             if (System.nanoTime() > end) throw AssertionError("Zeit abgelaufen: $what")
-            shadowOf(Looper.getMainLooper()).idle()
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(10))     // Uhr läuft mit
             Thread.sleep(10)
         }
         shadowOf(Looper.getMainLooper()).idle()
@@ -88,7 +88,7 @@ class AppTest {
 
         val n = shadowOf(context.getSystemService(NotificationManager::class.java)).getNotification(1)
         assertEquals("Zweite Zeile", n.extras.getString(Notification.EXTRA_TITLE))
-        assertEquals("Dritte Zeile", n.extras.getString(Notification.EXTRA_TEXT))
+        assertEquals("Dritte Zeile, viel zu lang für den Tacho", n.extras.getString(Notification.EXTRA_TEXT))
         assertEquals("Testlied – A, B", n.extras.getString(Notification.EXTRA_SUB_TEXT))
         assertTrue(n.flags and Notification.FLAG_ONGOING_EVENT != 0)
 
@@ -97,8 +97,21 @@ class AppTest {
         waitFor("Cover") { engine.cover != null }
         val meta = service.buildMetadata()
         assertEquals("Zweite Zeile", meta.getString(MediaMetadata.METADATA_KEY_TITLE))
-        assertEquals("Dritte Zeile", meta.getString(MediaMetadata.METADATA_KEY_ARTIST))
+        assertEquals("Dritte Zeile, viel zu", meta.getString(MediaMetadata.METADATA_KEY_ARTIST))
         assertEquals(300, meta.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART).width)
+
+        // Lange Zeile: im Auto in Teilen, am Handy ganz
+        progress = 30_000
+        engine.pollIn(0)
+        waitFor("Lange Zeile") { engine.index == 2 }
+        fun car() = service.buildMetadata().let {
+            it.getString(MediaMetadata.METADATA_KEY_TITLE) to it.getString(MediaMetadata.METADATA_KEY_ARTIST)
+        }
+        assertEquals("Dritte Zeile, viel zu" to "lang für den Tacho", car())
+        progress = 34_000
+        engine.pollIn(0)
+        waitFor("Zweiter Teil") { car().first == "lang für den Tacho" }
+        assertEquals("Dritte Zeile, viel zu lang für den Tacho", engine.currentLine)
 
         playing = false
         engine.pollIn(0)
@@ -176,7 +189,7 @@ class AppTest {
             "currently-playing" in url -> """{"is_playing":$playing,"progress_ms":$progress,"currently_playing_type":"track",
                 "item":{"id":"1","name":"Testlied","duration_ms":200000,"artists":[{"name":"A"},{"name":"B"}],"album":{"name":"C","images":[
                 {"url":"https://i.scdn.co/640","width":640},{"url":"https://i.scdn.co/300","width":300},{"url":"https://i.scdn.co/64","width":64}]}}}"""
-            "lrclib" in url -> """{"syncedLyrics":"[00:05.00]Erste Zeile\n[00:10.00]Zweite Zeile\n[00:30.00]Dritte Zeile"}"""
+            "lrclib" in url -> """{"syncedLyrics":"[00:05.00]Erste Zeile\n[00:10.00]Zweite Zeile\n[00:30.00]Dritte Zeile, viel zu lang für den Tacho"}"""
             "api.github.com" in url -> """{"tag_name":"build-99","assets":[{"name":"LyricsDrive.apk",
                 "browser_download_url":"https://github.com/PrFcT-Baum/LyricsDrive-Downloads/releases/download/build-99/LyricsDrive.apk"}]}"""
             "i.scdn.co" in url -> ""
