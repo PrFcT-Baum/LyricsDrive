@@ -38,6 +38,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          cache: gradle
       - working-directory: android
         run: |
           ./gradlew testReleaseUnitTest assembleRelease -PbuildNumber=${{ github.run_number }}
