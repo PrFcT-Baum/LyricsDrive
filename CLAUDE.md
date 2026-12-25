@@ -13,6 +13,9 @@ iOS-App, die Songtexte zu Spotify oder Apple Music als Live Activity zeigt (auch
 
 - Musikquelle wählbar: Spotify (Web API) oder Apple Music. Apple Music auf iOS über `MPMusicPlayerController`, nicht MusicKit
   (bräuchte ein bezahltes Konto); auf Android über die Mediensitzung der App (Benachrichtigungszugriff).
+- Updates in der App: Beide Apps fragen das öffentliche Repo `PrFcT-Baum/LyricsDrive-Downloads` nach dem neuesten Release
+  (`build-N`, N = Build-Nummer). Der Job `veroeffentlichen` füllt es, Secret `DOWNLOADS_TOKEN` (nur Schreibrecht dort).
+  Dorthin kommen nur IPA und APK, kein Code und keine Commit-Texte: Dieses Repo hier ist privat.
 - Build eines Branches ohne Release prüfen: Workflow "App bauen" von Hand auf dem Branch starten.
 
 Regeln, die durch Tests entstanden sind:

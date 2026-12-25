@@ -27,6 +27,7 @@ struct LyricsDriveApp: App {
         LyricsEngine.shared.start()
         LiveActivityController.shared.start()
         BackgroundKeepAlive.shared.applySavedSetting()
+        Updater.shared.start()
     }
 
     var body: some Scene { WindowGroup { ContentView() } }
@@ -37,6 +38,7 @@ struct ContentView: View {
     @ObservedObject private var auth = SpotifyAuth.shared
     @ObservedObject private var music = MusicSelection.shared
     @ObservedObject private var appleMusic = AppleMusic.shared
+    @ObservedObject private var updater = Updater.shared
     @ObservedObject private var engine = LyricsEngine.shared
     @ObservedObject private var keepAliveState = BackgroundKeepAlive.shared
     @ObservedObject private var liveState = LiveActivityController.shared
@@ -56,6 +58,18 @@ struct ContentView: View {
         ScrollView {
             VStack(spacing: 20) {
                 Text("LyricsDrive").font(.largeTitle.bold())
+
+                if let update = updater.available {
+                    GroupBox("Update \(update.version) verfügbar") {
+                        VStack(spacing: 8) {
+                            Button("Mit SideStore installieren") { Task { await updater.install() } }
+                                .buttonStyle(.borderedProminent)
+                            Button("Nur IPA herunterladen") { Task { await updater.download() } }
+                                .font(.caption)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                }
 
                 Picker("Musikquelle", selection: $music.source) {
                     ForEach(MusicSource.allCases) { Text($0.name).tag($0) }
@@ -212,6 +226,14 @@ struct ContentView: View {
                     }
                     .buttonStyle(.borderedProminent)
                 }
+
+                VStack(spacing: 4) {
+                    Button("Nach Updates suchen") { Task { await updater.check() } }
+                    Text("Version 1.0.\(updater.currentBuild)" + (updater.status.isEmpty ? "" : " · " + updater.status))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .font(.caption)
 
                 if let error { Text(error).font(.footnote).foregroundStyle(.red) }
             }

@@ -6,6 +6,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Typeface
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -36,6 +37,8 @@ class MainActivity : Activity() {
     private lateinit var loginButton: Button
     private lateinit var accessHint: TextView
     private lateinit var logoutButton: Button
+    private lateinit var updateButton: Button
+    private lateinit var updateStatus: TextView
     private lateinit var song: TextView
     private lateinit var previous: TextView
     private lateinit var current: TextView
@@ -50,6 +53,8 @@ class MainActivity : Activity() {
         engine = LyricsEngine.get(this)
         buildUi()
         if (savedInstanceState == null) handleCallback(intent)
+        Updater.schedule(this)
+        Updater.check(this)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -61,6 +66,7 @@ class MainActivity : Activity() {
         super.onStart()
         visible = true
         engine.listeners += listener
+        Updater.listeners += listener
         if (engine.isReady) startLyrics()
         render()
         bar.post(animateBar)
@@ -69,6 +75,7 @@ class MainActivity : Activity() {
     override fun onStop() {
         visible = false
         engine.listeners -= listener
+        Updater.listeners -= listener
         super.onStop()
     }
 
@@ -86,6 +93,16 @@ class MainActivity : Activity() {
             message = "Kein Browser für die Anmeldung gefunden"
         }
         render()
+    }
+
+    private fun installUpdate() {
+        if (!packageManager.canRequestPackageInstalls()) {
+            message = "Bitte „Installation aus dieser Quelle zulassen“ einschalten und dann noch einmal tippen."
+            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+            return render()
+        }
+        message = null
+        Updater.install(this)
     }
 
     private fun handleCallback(intent: Intent) {
@@ -127,6 +144,11 @@ class MainActivity : Activity() {
         logoutButton.visibility = if (spotify) View.VISIBLE else View.GONE
         loginButton.visibility = if (loggedIn) View.GONE else View.VISIBLE
         player.visibility = if (loggedIn) View.VISIBLE else View.GONE
+        updateButton.visibility = if (Updater.available == null) View.GONE else View.VISIBLE
+        updateButton.isEnabled = !Updater.isBusy
+        updateButton.text = "Update ${Updater.available?.version} laden und installieren"
+        updateStatus.text = listOf("Version 1.0.${Updater.currentBuild(this)}", Updater.status)
+            .filter { it.isNotEmpty() }.joinToString(" · ")
         song.text = engine.song
         previous.text = engine.previousLine
         current.text = if (engine.isRunning) engine.currentLine else "Angehalten"
@@ -191,6 +213,7 @@ class MainActivity : Activity() {
         }
 
         label(root, 30f, bold = true, text = "LyricsDrive")
+        updateButton = button(root, "", ::installUpdate)
         val sources = RadioGroup(this).apply { orientation = LinearLayout.HORIZONTAL }
         MusicSource.entries.forEach { s ->
             sources.addView(RadioButton(this).apply {
@@ -258,6 +281,8 @@ class MainActivity : Activity() {
             engine.auth.logout()
             render()
         }
+        button(root, "Nach Updates suchen") { Updater.check(this) }
+        updateStatus = label(root, 13f, GRAY)
         error = label(root, 14f, 0xFFFF8A80.toInt())
         setContentView(scroll)
     }

@@ -49,3 +49,27 @@ jobs:
         run: |
           cp app/build/outputs/apk/release/app-release.apk LyricsDrive.apk
           gh release upload "build-${{ github.run_number }}" LyricsDrive.apk
+
+  # Kopiert IPA und APK in das öffentliche Download-Repo, in dem die Apps nach Updates suchen
+  veroeffentlichen:
+    needs: apk
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      TAG: build-${{ github.run_number }}
+    steps:
+      - name: Dateien aus dem privaten Release holen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern 'LyricsDrive.*'
+      - name: Öffentlich bereitstellen
+        env:
+          GH_TOKEN: ${{ secrets.DOWNLOADS_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::Secret DOWNLOADS_TOKEN fehlt, die Apps finden dieses Update nicht."
+            exit 0
+          fi
+          gh release create "$TAG" LyricsDrive.ipa LyricsDrive.apk --repo PrFcT-Baum/LyricsDrive-Downloads \
+            --title "LyricsDrive 1.0.${{ github.run_number }}" --notes "IPA für iPhone (SideStore), APK für Android." --latest

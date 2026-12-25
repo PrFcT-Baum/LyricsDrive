@@ -147,6 +147,25 @@ class AppTest {
         a.pause().stop().destroy()
     }
 
+    @Test fun updateWirdAngebotenUndGemeldet() {
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup()
+        waitFor("Update") { Updater.available?.build == 99 && !Updater.isBusy }
+        val texts = ArrayList<View>()
+        a.get().window.decorView.findViewsWithText(texts, "Update 1.0.99 laden", View.FIND_VIEWS_WITH_TEXT)
+        assertEquals(View.VISIBLE, texts.single().visibility)
+        shot(a.get().window.decorView, "update")
+
+        // Ohne Erlaubnis zuerst in die Einstellungen, nicht herunterladen
+        texts.single().performClick()
+        assertEquals(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, shadowOf(a.get()).nextStartedActivity.action)
+        assertFalse(Updater.isBusy)
+
+        val manager = shadowOf(context.getSystemService(NotificationManager::class.java))
+        Updater.notify(context, Updater.available!!)
+        assertEquals("Update verfügbar", manager.getNotification(2).extras.getString(Notification.EXTRA_TITLE))
+        a.pause().stop().destroy()
+    }
+
     companion object {
         val requests = java.util.concurrent.CopyOnWriteArrayList<String>()
         @Volatile var progress = 0
@@ -158,6 +177,8 @@ class AppTest {
                 "item":{"id":"1","name":"Testlied","duration_ms":200000,"artists":[{"name":"A"},{"name":"B"}],"album":{"name":"C","images":[
                 {"url":"https://i.scdn.co/640","width":640},{"url":"https://i.scdn.co/300","width":300},{"url":"https://i.scdn.co/64","width":64}]}}}"""
             "lrclib" in url -> """{"syncedLyrics":"[00:05.00]Erste Zeile\n[00:10.00]Zweite Zeile\n[00:30.00]Dritte Zeile"}"""
+            "api.github.com" in url -> """{"tag_name":"build-99","assets":[{"name":"LyricsDrive.apk",
+                "browser_download_url":"https://github.com/PrFcT-Baum/LyricsDrive-Downloads/releases/download/build-99/LyricsDrive.apk"}]}"""
             "i.scdn.co" in url -> ""
             else -> null
         }

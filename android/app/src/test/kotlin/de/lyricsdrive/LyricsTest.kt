@@ -5,6 +5,7 @@ import android.media.MediaMetadata
 import android.media.session.PlaybackState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -46,6 +47,16 @@ class LyricsTest {
         val withArt = MediaMetadata.Builder(meta).putBitmap(MediaMetadata.METADATA_KEY_ART, art).build()
         assertEquals(300, AppleMusic.playback(withArt, null, 0)!!.cover!!.width)
         assertNull(AppleMusic.playback(null, null, 0))
+    }
+
+    @Test fun updateErkennung() {
+        fun release(tag: String, repo: String = "PrFcT-Baum/LyricsDrive-Downloads") = """{"tag_name":"$tag","assets":[
+            {"name":"LyricsDrive.ipa","browser_download_url":"https://github.com/$repo/i"},
+            {"name":"LyricsDrive.apk","browser_download_url":"https://github.com/$repo/a"}]}"""
+        assertEquals(Update(12, "https://github.com/PrFcT-Baum/LyricsDrive-Downloads/a"), Updater.parse(release("build-12"), 9))
+        assertNull(Updater.parse(release("build-9"), 9))
+        assertNull(Updater.parse(release("build-8"), 9))
+        assertTrue(runCatching { Updater.parse(release("build-12", "fremd/repo"), 9) }.isFailure)
     }
 
     @Test fun formularKodierung() {
