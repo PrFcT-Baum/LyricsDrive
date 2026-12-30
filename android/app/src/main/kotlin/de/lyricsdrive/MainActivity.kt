@@ -308,6 +308,11 @@ class MainActivity : Activity() {
         }
         button(root, "Nach Updates suchen") { Updater.check(this) }
         updateStatus = label(root, 13f, GRAY)
+        button(root, "Fehlerbericht teilen") {
+            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_SUBJECT, "LyricsDrive Fehlerbericht")
+                .putExtra(Intent.EXTRA_TEXT, Diagnose.report(this)), "Fehlerbericht teilen"))
+        }
         error = label(root, 14f, 0xFFFF8A80.toInt())
         setContentView(scroll)
     }

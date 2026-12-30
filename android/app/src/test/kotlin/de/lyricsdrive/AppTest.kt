@@ -7,6 +7,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.media.MediaMetadata
+import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.Looper
 import android.provider.Settings
@@ -173,6 +174,32 @@ class AppTest {
         assertEquals(null, engine.lastError)
         assertEquals(View.GONE, access.visibility)
         a.pause().stop().destroy()
+    }
+
+    /** Android startet den Dienst im Hintergrund neu und verbietet den Vordergrunddienst: darf nicht abstürzen. */
+    @Test fun verbotenerVordergrunddienst() {
+        login()
+        val c = Robolectric.buildService(LyricsService::class.java).create()
+        shadowOf(c.get()).setThrowInStartForeground(android.app.ForegroundServiceStartNotAllowedException("Test"))
+        c.startCommand(0, 1)
+        assertFalse(LyricsEngine.get(context).isRunning)
+        assertTrue(Diagnose.report(context).contains("Vordergrunddienst abgelehnt"))
+        c.destroy()
+    }
+
+    @Test fun androidAutoBekommtImmerEinenZustand() {
+        val c = Robolectric.buildService(LyricsService::class.java).create()
+        assertEquals(PlaybackState.STATE_ERROR, c.get().buildState().state)       // nicht verbunden: klare Meldung
+        login()
+        assertEquals(PlaybackState.STATE_PAUSED, c.get().buildState().state)
+        c.get().onGetRoot("com.google.android.projection.gearhead", 1, null)
+        waitFor("Start aus dem Auto") { c.get().buildState().state == PlaybackState.STATE_PLAYING }
+        c.destroy()
+    }
+
+    @Test fun coverWirdVerkleinert() {
+        val small = LocalPlayer.shrink(Bitmap.createBitmap(1000, 500, Bitmap.Config.ARGB_8888))
+        assertEquals(320 to 160, small.width to small.height)
     }
 
     @Test fun appleMusicBrauchtZugriff() {

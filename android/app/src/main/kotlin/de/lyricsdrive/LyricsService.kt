@@ -34,6 +34,7 @@ class LyricsService : MediaBrowserService() {
     private var lastNotification: List<Any>? = null
     private var lastMetadata: List<Any?>? = null
     private var lastKeySent = 0L
+    private var connectingUntil = 0L             // nach "Abspielen": Android Auto sofort eine Reaktion zeigen
     private var barTaskScheduled = false
 
     override fun onCreate() {
@@ -52,12 +53,26 @@ class LyricsService : MediaBrowserService() {
         session.setSessionActivity(openApp())
         sessionToken = session.sessionToken
         engine.listeners += listener
+        updateSession()                    // Android Auto braucht von Anfang an einen Zustand
+        Diagnose.log("Dienst gestartet, bereit=${engine.isReady}")
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(NOTIFICATION, buildNotification())     // muss nach startForegroundService immer kommen
+        // Muss nach startForegroundService immer kommen. Aus dem Hintergrund (z. B. wenn Android den Dienst
+        // von selbst neu startet) kann Android es verbieten, das darf die App nicht abstürzen lassen.
+        val foreground = try {
+            startForeground(NOTIFICATION, buildNotification())
+            true
+        } catch (e: RuntimeException) {
+            Diagnose.log("Vordergrunddienst abgelehnt: $e")
+            false
+        }
         if (intent?.action == ACTION_STOP || !engine.isReady) {
-            end()
+            end(startId)
+            return START_NOT_STICKY
+        }
+        if (!foreground && !engine.isRunning) {
+            stopSelf(startId)
             return START_NOT_STICKY
         }
         begin()
@@ -79,19 +94,20 @@ class LyricsService : MediaBrowserService() {
         update()
     }
 
-    private fun end() {
+    private fun end(startId: Int) {
         engine.stop()
         session.isActive = false
         stopForeground(STOP_FOREGROUND_REMOVE)
         notifications.cancel(NOTIFICATION)
-        stopSelf()
+        updateSession()
+        stopSelf(startId)                  // nur, wenn nicht gerade schon ein neuer Start wartet
     }
 
     /** Start aus Android Auto. Verbietet Android den Vordergrunddienst, hält die Verbindung zum Auto den Dienst am Leben. */
     private fun beginFromCar() {
         if (engine.isRunning || !engine.isReady) return
         begin()
-        try { start(this) } catch (_: IllegalStateException) { }
+        start(this)
     }
 
     // MARK: Anzeige
@@ -157,13 +173,22 @@ class LyricsService : MediaBrowserService() {
             lastMetadata = meta
             session.setMetadata(buildMetadata())
         }
-        session.setPlaybackState(PlaybackState.Builder()
+        session.setPlaybackState(buildState())
+    }
+
+    internal fun buildState(): PlaybackState {
+        val b = PlaybackState.Builder()
             .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
                 PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or
-                PlaybackState.ACTION_PLAY_FROM_MEDIA_ID)
-            .setState(if (engine.isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
-                (engine.position * 1000).toLong(), if (engine.isPlaying) 1f else 0f)
-            .build())
+                PlaybackState.ACTION_PLAY_FROM_MEDIA_ID or PlaybackState.ACTION_PLAY_FROM_SEARCH)
+        val state = when {
+            !engine.isReady -> PlaybackState.STATE_ERROR
+            engine.isPlaying -> PlaybackState.STATE_PLAYING
+            SystemClock.elapsedRealtime() < connectingUntil -> PlaybackState.STATE_BUFFERING
+            else -> PlaybackState.STATE_PAUSED
+        }
+        if (state == PlaybackState.STATE_ERROR) b.setErrorMessage("Bitte LyricsDrive am Handy öffnen und verbinden")
+        return b.setState(state, (engine.position * 1000).toLong(), if (engine.isPlaying) 1f else 0f).build()
     }
 
     internal fun buildMetadata(): MediaMetadata {
@@ -185,15 +210,24 @@ class LyricsService : MediaBrowserService() {
     /** Reicht Tasten an die App weiter, die gerade wirklich Musik spielt. */
     private inner class SessionCallback : MediaSession.Callback() {
         override fun onPlay() {
+            Diagnose.log("Abspielen, bereit=${engine.isReady}, läuft=${engine.isPlaying}")
             beginFromCar()
-            if (!engine.isPlaying) send(KeyEvent.KEYCODE_MEDIA_PLAY)
+            if (!engine.isPlaying) {
+                connectingUntil = SystemClock.elapsedRealtime() + 5000
+                main.postDelayed({ updateSession() }, 5100)
+                send(KeyEvent.KEYCODE_MEDIA_PLAY)
+            }
+            updateSession()
         }
         override fun onPlayFromMediaId(mediaId: String?, extras: Bundle?) = onPlay()
+        override fun onPlayFromSearch(query: String?, extras: Bundle?) = onPlay()
         override fun onPause() = send(KeyEvent.KEYCODE_MEDIA_PAUSE)
         override fun onSkipToNext() = send(KeyEvent.KEYCODE_MEDIA_NEXT)
         override fun onSkipToPrevious() = send(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
 
         private fun send(key: Int) {
+            // Mit Zugriff aufs Handy direkt an Spotify bzw. Apple Music, sonst als Medientaste
+            if (engine.control(key)) return engine.pollIn(500)
             // Landet die eigene Taste wieder hier (keine andere Medien-App aktiv), nicht endlos weiterreichen
             val now = SystemClock.elapsedRealtime()
             if (now - lastKeySent < 300) return
@@ -208,6 +242,7 @@ class LyricsService : MediaBrowserService() {
     // MARK: MediaBrowserService
 
     override fun onGetRoot(clientPackageName: String, clientUid: Int, rootHints: Bundle?): BrowserRoot {
+        Diagnose.log("Verbindung von $clientPackageName")
         // Nur im Auto von selbst starten. Auch Bluetooth verbindet sich kurz mit jeder Medien-App.
         if (clientPackageName == ANDROID_AUTO) main.post { beginFromCar() }
         return BrowserRoot("root", null)
@@ -227,7 +262,12 @@ class LyricsService : MediaBrowserService() {
         private const val ANDROID_AUTO = "com.google.android.projection.gearhead"
 
         fun start(context: Context) {
-            context.startForegroundService(Intent(context, LyricsService::class.java))
+            // Ab Android 12 aus dem Hintergrund teils verboten. Dann hält die Verbindung zum Auto den Dienst am Leben.
+            try {
+                context.startForegroundService(Intent(context, LyricsService::class.java))
+            } catch (e: IllegalStateException) {
+                Diagnose.log("Start abgelehnt: $e")
+            }
         }
 
         fun stop(context: Context) {

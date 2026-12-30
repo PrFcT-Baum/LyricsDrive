@@ -58,6 +58,9 @@ class LyricsEngine private constructor(context: Context) {
     /** Darf LyricsDrive das Lied direkt vom Handy lesen? */
     val hasLocalAccess: Boolean get() = local.hasAccess
 
+    /** Steuert die Musik-App direkt. false, wenn das nicht geht. */
+    fun control(key: Int) = hasLocalAccess && local.control(source, key)
+
     /** Zugriff aufs Handy erlaubt oder (nur Spotify) angemeldet? */
     val isReady: Boolean get() = hasLocalAccess || (source == MusicSource.SPOTIFY && auth.isLoggedIn)
 
@@ -240,7 +243,9 @@ class LyricsEngine private constructor(context: Context) {
     /** Apple Music reicht das Bild oft erst kurz nach dem Titel nach, bis dahin steht dort evtl. noch das alte. */
     private fun takeCover(b: Bitmap) {
         val old = cover
-        if (old == null || (now() - trackSince < 10 && !old.sameAs(b))) cover = b
+        if (old != null && now() - trackSince >= 10) return
+        val small = runCatching { LocalPlayer.shrink(b) }.getOrNull() ?: return
+        if (old == null || !old.sameAs(small)) cover = small
     }
 
     private fun loadCover(url: String, key: String, attempt: Int = 1) {

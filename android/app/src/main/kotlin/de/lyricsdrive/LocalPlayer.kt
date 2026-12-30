@@ -2,6 +2,7 @@ package de.lyricsdrive
 
 import android.content.ComponentName
 import android.content.Context
+import android.graphics.Bitmap
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
@@ -9,6 +10,7 @@ import android.media.session.PlaybackState
 import android.os.SystemClock
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
+import android.view.KeyEvent
 
 enum class MusicSource(val label: String, val packageName: String) {
     SPOTIFY("Spotify", "com.spotify.music"),
@@ -29,14 +31,39 @@ class LocalPlayer(private val context: Context) {
         get() = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners").orEmpty()
             .split(":").any { ComponentName.unflattenFromString(it) == component }
 
-    fun currentlyPlaying(source: MusicSource): Playback? =
+    private fun controller(source: MusicSource) =
         context.getSystemService(MediaSessionManager::class.java).getActiveSessions(component)
-            .firstOrNull { it.packageName == source.packageName }?.let(::read)
+            .firstOrNull { it.packageName == source.packageName }
+
+    fun currentlyPlaying(source: MusicSource): Playback? = controller(source)?.let(::read)
+
+    fun control(source: MusicSource, key: Int): Boolean {
+        val c = runCatching { controller(source) }.getOrNull()?.transportControls ?: return false
+        when (key) {
+            KeyEvent.KEYCODE_MEDIA_PLAY -> c.play()
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> c.pause()
+            KeyEvent.KEYCODE_MEDIA_NEXT -> c.skipToNext()
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> c.skipToPrevious()
+            else -> return false
+        }
+        return true
+    }
 
     private fun read(c: MediaController) =
         playback(c.metadata, c.playbackState, SystemClock.elapsedRealtime())
 
     companion object {
+        private const val COVER_SIZE = 320
+
+        /** Eigene, kleine Kopie: Das Original gehört der Musik-App und ist für die Übergabe ans Auto oft unnötig groß. */
+        fun shrink(b: Bitmap): Bitmap {
+            val soft = b.copy(Bitmap.Config.ARGB_8888, false)
+            val scale = COVER_SIZE.toFloat() / maxOf(soft.width, soft.height)
+            if (scale >= 1) return soft
+            return Bitmap.createScaledBitmap(soft, (soft.width * scale).toInt().coerceAtLeast(1),
+                (soft.height * scale).toInt().coerceAtLeast(1), true)
+        }
+
         fun playback(meta: MediaMetadata?, state: PlaybackState?, now: Long): Playback? {
             val title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE)?.ifEmpty { null } ?: return null
             if (meta.getString(MediaMetadata.METADATA_KEY_MEDIA_ID).orEmpty().startsWith("spotify:ad")) return null   // Werbung

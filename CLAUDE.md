@@ -17,6 +17,8 @@ iOS-App, die Songtexte zu Spotify oder Apple Music als Live Activity zeigt (auch
   Konten, die nicht im Spotify-Dashboard eingetragen sind. Auf iOS gibt es diesen Weg nicht.
 - Android Auto: Schriftgröße und Layout bestimmt das Auto. Weil der Tacho (z. B. BMW iDrive 8.5) lange Titel abschneidet, teilt
   `CarLines` lange Zeilen nur für die Mediensitzung auf (`carWidth`, in der App einstellbar). Handy-Anzeige bleibt ungeteilt.
+- Android Auto meldet "scheint momentan nicht zu funktionieren", wenn der Dienst abstürzt oder keinen Zustand liefert. Deshalb
+  `startForeground` immer absichern und stets einen `PlaybackState` setzen. Diagnose: Knopf "Fehlerbericht teilen" (`Diagnose.kt`).
 - Updates in der App: Beide Apps fragen das öffentliche Repo `PrFcT-Baum/LyricsDrive-Downloads` nach dem neuesten Release
   (`build-N`, N = Build-Nummer). `scripts/release.sh` füllt es, Secret `DOWNLOADS_TOKEN` (nur Schreibrecht dort).
   IPA und APK erscheinen unabhängig voneinander; fehlt die eigene Datei noch, melden die Apps kein Update.
