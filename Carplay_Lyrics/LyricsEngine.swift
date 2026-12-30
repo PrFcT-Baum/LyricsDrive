@@ -68,7 +68,7 @@ enum SpotifyAPI {
         let token = try await SpotifyAuth.shared.validAccessToken()
         var req = URLRequest(url: URL(string: "https://api.spotify.com/v1/me/player/currently-playing")!)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let (data, resp) = try await URLSession.shared.data(for: req)
+        let (data, resp) = try await Net.session.data(for: req)
         guard let http = resp as? HTTPURLResponse else { return nil }
         switch http.statusCode {
         case 200: return try? JSONDecoder().decode(SpotifyPlayback.self, from: data)
@@ -116,7 +116,7 @@ enum LRCLib {
         var req = URLRequest(url: url)
         req.setValue("LyricsDrive/1.0 (privates CarPlay-Projekt)", forHTTPHeaderField: "User-Agent")
         req.timeoutInterval = 8
-        let (d, r) = try await URLSession.shared.data(for: req)
+        let (d, r) = try await Net.session.data(for: req)
         switch (r as? HTTPURLResponse)?.statusCode ?? 0 {
         case 200: break
         case 404: return nil
@@ -187,7 +187,7 @@ final class LyricsEngine: ObservableObject {
     /// Fragt Spotify sofort, ob noch dasselbe Lied läuft (bei jeder neuen Zeile und am Liedende).
     /// Mindestabstand, damit Spotify nicht wegen zu vieler Anfragen bremst.
     private func checkTrackNow() {
-        guard mayPollEarly, Date().timeIntervalSince(lastPoll ?? .distantPast) > 2 else { return }
+        guard mayPollEarly, Date().timeIntervalSince(lastPoll ?? .distantPast) > 3 else { return }
         mayPollEarly = false
         pollSleep?.cancel()
     }
@@ -227,12 +227,12 @@ final class LyricsEngine: ObservableObject {
                 return idleFor < 1800 ? 8 : 20                 // nichts läuft: seltener fragen (schont Spotifys Limit)
             }
             lastActive = Date()
-            anchorProgress = Double(pb.progress_ms ?? 0) / 1000
-            anchorDate = Date()
-            isPlaying = pb.is_playing ?? true
+            let key = item.id ?? item.name
+            let nowPlaying = pb.is_playing ?? true
+            setAnchor(Double(pb.progress_ms ?? 0) / 1000, smooth: key == trackKey && isPlaying && nowPlaying)
+            isPlaying = nowPlaying
             trackDuration = Double(item.duration_ms) / 1000
 
-            let key = item.id ?? item.name
             if key != trackKey {
                 trackKey = key
                 title = item.name
@@ -252,6 +252,16 @@ final class LyricsEngine: ObservableObject {
             lastError = "Fehler: \(error.localizedDescription)"
             return 5
         }
+    }
+
+    /// Übernimmt die gemeldete Position. Kleine Abweichungen kommen meist von schwankendem Mobilfunk und werden nur
+    /// teilweise übernommen. Sonst springt die Zeile hin und her und verbraucht unnötig Live-Activity-Updates.
+    private func setAnchor(_ reported: TimeInterval, smooth: Bool) {
+        let now = Date()
+        let expected = anchorProgress + now.timeIntervalSince(anchorDate)
+        let drift = reported - expected
+        anchorProgress = smooth && abs(drift) < 1.5 ? expected + drift * 0.3 : reported
+        anchorDate = now
     }
 
     private func loadLyrics(_ item: SpotifyPlayback.Item, key: String) {

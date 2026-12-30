@@ -41,6 +41,7 @@ final class LiveActivityController: ObservableObject {
     /// Je neuer die Live Activity, desto höher: iOS soll die neueste vor einer noch sichtbaren alten zeigen.
     private var relevance: Double = 0
     private var lastCleanup = Date.distantPast
+    private var lastKeepAliveCheck = Date.distantPast
     private var lastSongNotice = Date.distantPast
     private var lastTrackID = ""
     private var didColdStartReset = false
@@ -59,6 +60,8 @@ final class LiveActivityController: ObservableObject {
     private let renderDelay: TimeInterval = 0.3
     /// Übliche Verspätung einer Zeile insgesamt (Erkennen + Sammeln + Anzeigen).
     private let typicalDelay: TimeInterval = 0.6
+    /// So lange nach dem Ende einer Zeile ohne neues Update zeigt die Live Activity, dass sie steht.
+    private let staleAfter: TimeInterval = 60
 
     private init() {}
 
@@ -85,6 +88,10 @@ final class LiveActivityController: ObservableObject {
 
     /// Löst hängende Updates und räumt alte Live Activities weg, die iOS nicht gleich entfernt hat.
     private func housekeeping() {
+        if Date().timeIntervalSince(lastKeepAliveCheck) > 10 {
+            lastKeepAliveCheck = Date()
+            BackgroundKeepAlive.shared.ensureRunning()
+        }
         if !isRestarting, Date().timeIntervalSince(lastCleanup) > 10, !leftovers().isEmpty {
             endLeftovers()
         }
@@ -148,6 +155,7 @@ final class LiveActivityController: ObservableObject {
 
     /// Einstieg für RestartLyricsIntent (↻-Knopf, Kurzbefehl, Automation bei neuem Lied).
     func restartFromIntent() async -> Bool {
+        BackgroundKeepAlive.shared.ensureRunning()
         let ok = await performRestart()
         if ok {
             intentRestartCount += 1
@@ -230,7 +238,7 @@ final class LiveActivityController: ObservableObject {
         let score = Date().timeIntervalSinceReferenceDate
         do {
             let new = try Activity<LyricsAttributes>.request(attributes: LyricsAttributes(),
-                                                             content: ActivityContent(state: state, staleDate: nil,
+                                                             content: ActivityContent(state: state, staleDate: staleDate(),
                                                                                       relevanceScore: score),
                                                              pushType: nil)
             relevance = score
@@ -314,6 +322,13 @@ final class LiveActivityController: ObservableObject {
         }
     }
 
+    /// Ab wann iOS die Anzeige als veraltet kennzeichnet, falls kein Update mehr ankommt (App beendet oder von iOS
+    /// gedrosselt). Kostet kein eigenes Update. Bei Pause oder ohne Songtext darf die Anzeige beliebig lange stehen.
+    private func staleDate() -> Date? {
+        guard let timing = LyricsEngine.shared.lineTiming, timing.pausedAt == nil else { return nil }
+        return max(timing.end, Date()).addingTimeInterval(staleAfter)
+    }
+
     private func sync() {
         // Nur bei wirklicher Abmeldung beenden (nicht anhand des Engine-Status).
         guard MusicSelection.shared.isReady else { end(); return }
@@ -343,7 +358,7 @@ final class LiveActivityController: ObservableObject {
         }
 
         let state = makeState()
-        let content = ActivityContent(state: state, staleDate: nil, relevanceScore: relevance)
+        let content = ActivityContent(state: state, staleDate: staleDate(), relevanceScore: relevance)
 
         // Noch keine Live Activity: starten (geht nur im Vordergrund)
         guard activity != nil else {

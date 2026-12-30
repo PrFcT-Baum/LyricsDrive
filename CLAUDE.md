@@ -37,3 +37,6 @@ Regeln, die durch Tests entstanden sind:
 - CarPlay-Apps brauchen eine Freigabe von Apple. Die Berechtigung ist nur für Simulator-Builds eingetragen.
   Die CarPlay-Ansicht soll nur neu starten, keine Lyrics zeigen. Der Nutzer hat kein bezahltes
   Entwicklerkonto, deshalb gibt es fürs Auto `RestartWidget` (CarPlay-Widget, braucht keine Freigabe).
+- Gegen Hängenbleiben: kurze Zeitlimits für alle Abrufe (`Net.session`), stille Wiedergabe alle 10 s prüfen, kleine
+  Positionssprünge glätten (`setAnchor`). Kommt 60 s nach Zeilenende kein Update, zeigt die Live Activity über
+  `staleDate` "Anzeige angehalten". Ob iOS drosselt, kann die App selbst nicht erkennen.

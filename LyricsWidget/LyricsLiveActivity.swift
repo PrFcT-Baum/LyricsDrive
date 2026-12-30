@@ -7,18 +7,18 @@ import AppIntents
 struct LyricsLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: LyricsAttributes.self) { context in
-            LyricsActivityView(state: context.state)
+            LyricsActivityView(state: context.shown)
                 .padding()
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.center) {
                     VStack(spacing: 2) {
-                        Text(context.state.line)
+                        Text(context.shown.line)
                             .font(.headline)
                             .multilineTextAlignment(.center)
-                        KaraokeBar(start: context.state.lineStart, end: context.state.lineEnd, pausedAt: context.state.pausedAt)
-                        if !context.state.more.isEmpty {
-                            Text(context.state.more)
+                        KaraokeBar(start: context.shown.lineStart, end: context.shown.lineEnd, pausedAt: context.shown.pausedAt)
+                        if !context.shown.more.isEmpty {
+                            Text(context.shown.more)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.center)
@@ -27,8 +27,8 @@ struct LyricsLiveActivity: Widget {
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     HStack {
-                        if !context.state.title.isEmpty {
-                            Text("\(context.state.title) – \(context.state.artist)")
+                        if !context.shown.title.isEmpty {
+                            Text("\(context.shown.title) – \(context.shown.artist)")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -38,12 +38,20 @@ struct LyricsLiveActivity: Widget {
             } compactLeading: {
                 Image(systemName: "music.note")
             } compactTrailing: {
-                Text(context.state.line).lineLimit(1).frame(maxWidth: 60)
+                Text(context.shown.line).lineLimit(1).frame(maxWidth: 60)
             } minimal: {
                 Image(systemName: "music.note")
             }
         }
         .supplementalActivityFamilies([.small])   // macht die Live Activity für CarPlay verfügbar
+    }
+}
+
+private extension ActivityViewContext<LyricsAttributes> {
+    /// Kommt lange kein Update, steht hier ein Hinweis statt einer alten Zeile, die wie aktuell aussieht.
+    var shown: LyricsAttributes.ContentState {
+        guard isStale else { return state }
+        return .init(line: "Anzeige angehalten", more: "Bitte Lyrics neu starten", title: state.title, artist: state.artist)
     }
 }
 
