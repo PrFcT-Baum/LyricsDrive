@@ -18,7 +18,7 @@ class LyricsEngine private constructor(context: Context) {
     enum class Status { LOGGED_OUT, IDLE, LOADING, NO_LYRICS, OK }
 
     val auth = SpotifyAuth(context)
-    private val appleMusic = AppleMusic(context)
+    private val local = LocalPlayer(context)
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
     private val main = Handler(Looper.getMainLooper())
     private val pollExecutor = Executors.newSingleThreadExecutor()
@@ -55,9 +55,14 @@ class LyricsEngine private constructor(context: Context) {
             if (isRunning) { stop(); start() } else changed()
         }
 
-    /** Angemeldet (Spotify) bzw. Zugriff erlaubt (Apple Music)? */
-    val isReady: Boolean
-        get() = if (source == MusicSource.SPOTIFY) auth.isLoggedIn else appleMusic.hasAccess
+    /** Darf LyricsDrive das Lied direkt vom Handy lesen? */
+    val hasLocalAccess: Boolean get() = local.hasAccess
+
+    /** Zugriff aufs Handy erlaubt oder (nur Spotify) angemeldet? */
+    val isReady: Boolean get() = hasLocalAccess || (source == MusicSource.SPOTIFY && auth.isLoggedIn)
+
+    /** Spotify hat das angemeldete Konto abgelehnt (nicht im Dashboard eingetragen). */
+    var isRejected = false; private set
 
     /** So viele Zeichen passen im Auto in eine Zeile. 0 = nicht aufteilen. */
     var carWidth: Int = prefs.getInt("carWidth", DEFAULT_CAR_WIDTH)
@@ -170,7 +175,9 @@ class LyricsEngine private constructor(context: Context) {
         val from = source
         pollExecutor.execute {
             val result = runCatching {
-                if (from == MusicSource.SPOTIFY) auth.currentlyPlaying() else appleMusic.currentlyPlaying()
+                // Zuerst vom Handy. Läuft Spotify auf einem anderen Gerät, hilft nur die Anmeldung.
+                val here = if (local.hasAccess) local.currentlyPlaying(from) else null
+                here ?: if (from == MusicSource.SPOTIFY && auth.isLoggedIn) auth.currentlyPlaying() else null
             }
             main.post {
                 if (gen != generation) return@post
@@ -183,6 +190,8 @@ class LyricsEngine private constructor(context: Context) {
     }
 
     private fun handleError(e: Throwable): Double {
+        isRejected = e is NotRegistered
+        if (isRejected && hasLocalAccess) return handle(null)      // ohne Anmeldung geht es ja schon
         if (e is RateLimited) {
             lastError = "Spotify bremst, neuer Versuch in ${e.retryAfter.toInt()} s"
             return e.retryAfter.coerceIn(1.0, 300.0)
@@ -193,6 +202,7 @@ class LyricsEngine private constructor(context: Context) {
 
     private fun handle(pb: Playback?): Double {
         lastError = null
+        if (pb?.isLocal == false) isRejected = false
         if (status == Status.LOGGED_OUT) status = Status.IDLE
         if (pb == null) {                        // Lücke (DJ-Ansage, Werbung, Songwechsel) oder nichts läuft
             anchorProgress = position
@@ -223,8 +233,8 @@ class LyricsEngine private constructor(context: Context) {
         }
         pb.cover?.let(::takeCover)
         mayPollEarly = true
-        // Apple Music wird lokal gelesen und kennt kein Limit. Spotify: spätestens; bei neuer Zeile früher
-        return if (source == MusicSource.APPLE_MUSIC) 1.0 else 4.0
+        // Vom Handy lesen kennt kein Limit. Web API: spätestens; bei neuer Zeile früher
+        return if (pb.isLocal) 1.0 else 4.0
     }
 
     /** Apple Music reicht das Bild oft erst kurz nach dem Titel nach, bis dahin steht dort evtl. noch das alte. */
@@ -255,7 +265,7 @@ class LyricsEngine private constructor(context: Context) {
         val gen = generation
         lyricsExecutor.execute {
             val result = runCatching {
-                LrcLib.fetch(pb.title, pb.artists.firstOrNull() ?: "", pb.album, pb.duration.toInt())
+                LrcLib.fetchAnyArtist(pb.title, pb.artists.firstOrNull() ?: "", pb.album, pb.duration.toInt())
             }
             main.post {
                 if (gen != generation || trackKey != pb.key) return@post

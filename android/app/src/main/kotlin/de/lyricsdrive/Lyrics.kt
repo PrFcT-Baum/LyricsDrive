@@ -131,6 +131,13 @@ object Http {
 
 /** LRCLIB: freie, synchronisierte Songtexte. Spotifys eigene sind nicht über die öffentliche API verfügbar. */
 object LrcLib {
+    /** Vom Handy gelesen stehen mehrere Interpreten in einem Text ("A, B"). Dann hilft oft der erste allein. */
+    fun fetchAnyArtist(title: String, artist: String, album: String?, duration: Int): List<LyricLine> {
+        val lines = fetch(title, artist, album, duration)
+        val first = artist.split(", ", " & ").first()
+        return if (lines.isNotEmpty() || first == artist) lines else fetch(title, first, album, duration)
+    }
+
     /** Leeres Ergebnis = es gibt keinen Songtext. Wirft bei Netz-/Serverfehlern, damit neu versucht werden kann. */
     fun fetch(title: String, artist: String, album: String?, duration: Int): List<LyricLine> {
         val base = mapOf("track_name" to title, "artist_name" to artist)

@@ -43,6 +43,8 @@ class AppTest {
         requests.clear()
         progress = 11_000
         playing = true
+        rejected = false
+        Settings.Secure.putString(context.contentResolver, "enabled_notification_listeners", "")
         LyricsEngine::class.java.getDeclaredField("instance").apply { isAccessible = true }.set(null, null)
     }
 
@@ -143,6 +145,36 @@ class AppTest {
         b.pause().stop().destroy()
     }
 
+    /** Konto nicht im Dashboard: Login klappt, die Web API antwortet mit 403. */
+    @Test fun abgelehntesKontoLiestVomHandy() {
+        rejected = true
+        login()
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val engine = LyricsEngine.get(context)
+        engine.start()
+        waitFor("403") { engine.isRejected }
+        val access = ArrayList<View>().also {
+            a.get().window.decorView.findViewsWithText(it, "Direkt vom Handy lesen", View.FIND_VIEWS_WITH_TEXT)
+        }.first { it is android.widget.Button }
+        assertEquals(View.VISIBLE, access.visibility)
+        shot(a.get().window.decorView, "rejected")
+
+        Settings.Secure.putString(context.contentResolver, "enabled_notification_listeners",
+            "de.lyricsdrive/de.lyricsdrive.MediaAccessService")
+        val session = android.media.session.MediaController(context, android.media.session.MediaSession(context, "t").sessionToken)
+        shadowOf(session).setPackageName("com.spotify.music")
+        shadowOf(session).setMetadata(MediaMetadata.Builder()
+            .putString(MediaMetadata.METADATA_KEY_TITLE, "Vom Handy").putString(MediaMetadata.METADATA_KEY_ARTIST, "A, B")
+            .putLong(MediaMetadata.METADATA_KEY_DURATION, 200_000).build())
+        shadowOf(session).setPlaybackState(android.media.session.PlaybackState.Builder()
+            .setState(android.media.session.PlaybackState.STATE_PLAYING, 11_000, 1f).build())
+        shadowOf(context.getSystemService(android.media.session.MediaSessionManager::class.java)).addController(session)
+        waitFor("Lied vom Handy") { engine.title == "Vom Handy" && engine.status == LyricsEngine.Status.OK }
+        assertEquals(null, engine.lastError)
+        assertEquals(View.GONE, access.visibility)
+        a.pause().stop().destroy()
+    }
+
     @Test fun appleMusicBrauchtZugriff() {
         val a = Robolectric.buildActivity(MainActivity::class.java).setup()
         val engine = LyricsEngine.get(context)
@@ -183,6 +215,7 @@ class AppTest {
         val requests = java.util.concurrent.CopyOnWriteArrayList<String>()
         @Volatile var progress = 0
         @Volatile var playing = true
+        @Volatile var rejected = false
 
         private fun answer(url: String) = when {
             "api/token" in url -> """{"access_token":"t","expires_in":3600,"refresh_token":"r"}"""
@@ -208,7 +241,8 @@ class AppTest {
                         override fun connect() {}
                         override fun disconnect() {}
                         override fun usingProxy() = false
-                        override fun getResponseCode() = if (body == null) 404 else 200
+                        override fun getResponseCode() =
+                            if (rejected && u.host == "api.spotify.com") 403 else if (body == null) 404 else 200
                         override fun getInputStream(): InputStream { 
                             requests += u.toString()
                             if (u.host == "i.scdn.co") return png(u.path.drop(1).toInt()).inputStream()

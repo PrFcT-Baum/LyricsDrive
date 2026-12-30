@@ -40,13 +40,15 @@ class LyricsTest {
             .putString(MediaMetadata.METADATA_KEY_ARTIST, "A").putString(MediaMetadata.METADATA_KEY_ALBUM, "C")
             .putLong(MediaMetadata.METADATA_KEY_DURATION, 200_000).build()
         fun state(s: Int) = PlaybackState.Builder().setState(s, 10_000, 1f, 5_000).build()
-        assertEquals(Playback("Lied|A|200", "Lied", listOf("A"), "C", 200.0, 12.0, true),
-            AppleMusic.playback(meta, state(PlaybackState.STATE_PLAYING), 7_000))
-        assertEquals(10.0, AppleMusic.playback(meta, state(PlaybackState.STATE_PAUSED), 7_000)!!.progress, 0.0)
+        assertEquals(Playback("Lied|A|200", "Lied", listOf("A"), "C", 200.0, 12.0, true, isLocal = true),
+            LocalPlayer.playback(meta, state(PlaybackState.STATE_PLAYING), 7_000))
+        assertEquals(10.0, LocalPlayer.playback(meta, state(PlaybackState.STATE_PAUSED), 7_000)!!.progress, 0.0)
         val art = Bitmap.createBitmap(300, 300, Bitmap.Config.ARGB_8888)
         val withArt = MediaMetadata.Builder(meta).putBitmap(MediaMetadata.METADATA_KEY_ART, art).build()
-        assertEquals(300, AppleMusic.playback(withArt, null, 0)!!.cover!!.width)
-        assertNull(AppleMusic.playback(null, null, 0))
+        assertEquals(300, LocalPlayer.playback(withArt, null, 0)!!.cover!!.width)
+        val ad = MediaMetadata.Builder(meta).putString(MediaMetadata.METADATA_KEY_MEDIA_ID, "spotify:ad:1").build()
+        assertNull(LocalPlayer.playback(ad, null, 0))
+        assertNull(LocalPlayer.playback(null, null, 0))
     }
 
     @Test fun updateErkennung() {

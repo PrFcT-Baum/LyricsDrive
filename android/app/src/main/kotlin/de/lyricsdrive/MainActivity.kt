@@ -35,6 +35,7 @@ class MainActivity : Activity() {
 
     private lateinit var player: LinearLayout
     private lateinit var loginButton: Button
+    private lateinit var accessButton: Button
     private lateinit var accessHint: TextView
     private lateinit var logoutButton: Button
     private lateinit var updateButton: Button
@@ -83,12 +84,13 @@ class MainActivity : Activity() {
 
     // MARK: Login
 
+    private fun openAccessSettings() {
+        message = null
+        startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+    }
+
     private fun login() {
         message = null
-        if (engine.source == MusicSource.APPLE_MUSIC) {
-            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-            return
-        }
         try {
             startActivity(Intent(Intent.ACTION_VIEW, engine.auth.loginUri()))
         } catch (_: ActivityNotFoundException) {
@@ -141,10 +143,12 @@ class MainActivity : Activity() {
     private fun render() {
         val loggedIn = engine.isReady
         val spotify = engine.source == MusicSource.SPOTIFY
-        loginButton.text = "Mit ${engine.source.label} verbinden"
-        accessHint.visibility = if (loggedIn || spotify) View.GONE else View.VISIBLE
-        logoutButton.visibility = if (spotify) View.VISIBLE else View.GONE
-        loginButton.visibility = if (loggedIn) View.GONE else View.VISIBLE
+        // Auch anbieten, wenn Spotify das angemeldete Konto ablehnt
+        val offerAccess = !engine.hasLocalAccess && (!loggedIn || engine.isRejected)
+        accessButton.visibility = if (offerAccess) View.VISIBLE else View.GONE
+        accessHint.visibility = accessButton.visibility
+        logoutButton.visibility = if (spotify && engine.auth.isLoggedIn) View.VISIBLE else View.GONE
+        loginButton.visibility = if (spotify && !engine.auth.isLoggedIn && !engine.hasLocalAccess) View.VISIBLE else View.GONE
         player.visibility = if (loggedIn) View.VISIBLE else View.GONE
         updateButton.visibility = if (Updater.available == null) View.GONE else View.VISIBLE
         updateButton.isEnabled = !Updater.isBusy
@@ -241,10 +245,11 @@ class MainActivity : Activity() {
             render()
         }
         root.addView(sources, LinearLayout.LayoutParams(-2, -2))
-        loginButton = button(root, "", ::login)
-        accessHint = label(root, 14f, GRAY, text = "Schalte in der Liste „LyricsDrive“ ein. Android nennt das Benachrichtigungszugriff; " +
-            "LyricsDrive liest damit nur, welches Lied in Apple Music läuft.\n\n" +
+        accessButton = button(root, "Direkt vom Handy lesen", ::openAccessSettings)
+        accessHint = label(root, 14f, GRAY, text = "Ohne Anmeldung, die Musik muss auf diesem Handy laufen. Schalte in der Liste „LyricsDrive“ ein. Android nennt das Benachrichtigungszugriff; " +
+            "LyricsDrive liest damit nur, welches Lied in Spotify oder Apple Music läuft.\n\n" +
             "Ist der Schalter gesperrt: Einstellungen → Apps → LyricsDrive → ⋮ → „Eingeschränkte Einstellungen zulassen“, dann noch einmal.")
+        loginButton = button(root, "Mit Spotify-Konto anmelden", ::login)
         player = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL

@@ -11,12 +11,17 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.security.SecureRandom
 
+/** Spotify lässt im Entwicklermodus nur Konten zu, die im Dashboard eingetragen sind. Der Login klappt trotzdem. */
+class NotRegistered : IOException("Dieses Spotify-Konto ist für LyricsDrive nicht freigeschaltet (403). " +
+    "Tippe oben auf „Direkt vom Handy lesen“, das geht ohne Anmeldung.")
+
 class RateLimited(val retryAfter: Double) : IOException("Spotify bremst (429)")
 
 data class Playback(
     val key: String, val title: String, val artists: List<String>, val album: String?,
     val duration: Double, val progress: Double, val isPlaying: Boolean,
-    val coverUrl: String? = null, val cover: Bitmap? = null,     // Spotify liefert eine Adresse, Apple Music das Bild
+    val coverUrl: String? = null, val cover: Bitmap? = null,     // Web API liefert eine Adresse, die App auf dem Handy das Bild
+    val isLocal: Boolean = false,                                // vom Handy gelesen, nicht über die Web API
 )
 
 /** OAuth (Authorization Code + PKCE). Das Token liegt im privaten Speicher der App (ohne Backup). */
@@ -92,7 +97,7 @@ class SpotifyAuth(context: Context) {
             200 -> parsePlayback(r.body)
             204 -> null
             401 -> { synchronized(this) { accessToken = null }; throw IOException("Spotify-Token abgelaufen") }
-            403 -> throw IOException("Spotify lehnt ab (403): Ist dein Konto im Spotify-Dashboard eingetragen?")
+            403 -> throw NotRegistered()
             429 -> throw RateLimited(r.retryAfter ?: 10.0)
             else -> throw IOException("Spotify antwortet mit ${r.code}")
         }
