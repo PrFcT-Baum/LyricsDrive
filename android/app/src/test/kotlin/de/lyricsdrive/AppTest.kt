@@ -11,6 +11,7 @@ import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.Looper
 import android.provider.Settings
+import android.view.KeyEvent
 import android.view.View
 import android.widget.TextView
 import org.junit.After
@@ -194,6 +195,27 @@ class AppTest {
         assertEquals(PlaybackState.STATE_PAUSED, c.get().buildState().state)
         c.get().onGetRoot("com.google.android.projection.gearhead", 1, null)
         waitFor("Start aus dem Auto") { c.get().buildState().state == PlaybackState.STATE_PLAYING }
+        c.destroy()
+    }
+
+    @Test fun lenkradTasten() {
+        login()
+        val c = Robolectric.buildService(LyricsService::class.java).create()
+        val callback = c.get().SessionCallback()
+        val audio = shadowOf(context.getSystemService(android.media.AudioManager::class.java))
+        fun press(key: Int) = callback.handleButton(KeyEvent(KeyEvent.ACTION_DOWN, key)) &&
+            callback.handleButton(KeyEvent(KeyEvent.ACTION_UP, key))
+        fun sent() = audio.dispatchedMediaKeyEvents.map { it.keyCode to it.action }
+
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1))
+        assertTrue(press(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD))       // manche Autos meinen damit "nächstes Lied"
+        val next = KeyEvent.KEYCODE_MEDIA_NEXT
+        assertEquals(listOf(next to KeyEvent.ACTION_DOWN, next to KeyEvent.ACTION_UP), sent())
+        press(next)                                                  // eigene Taste kommt zurück: keine Schleife
+        assertEquals(2, sent().size)
+        assertFalse(press(KeyEvent.KEYCODE_VOLUME_UP))
+        assertEquals(KeyEvent.KEYCODE_MEDIA_PAUSE, LyricsService.commandFor(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, true))
+        assertEquals(KeyEvent.KEYCODE_MEDIA_PLAY, LyricsService.commandFor(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, false))
         c.destroy()
     }
 

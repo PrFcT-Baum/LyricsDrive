@@ -31,20 +31,32 @@ class LocalPlayer(private val context: Context) {
         get() = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners").orEmpty()
             .split(":").any { ComponentName.unflattenFromString(it) == component }
 
-    private fun controller(source: MusicSource) =
-        context.getSystemService(MediaSessionManager::class.java).getActiveSessions(component)
-            .firstOrNull { it.packageName == source.packageName }
+    /** Manche Apps haben mehrere Sitzungen: die spielende zuerst, sonst eine mit Lied. */
+    private fun controller(source: MusicSource): MediaController? {
+        val own = context.getSystemService(MediaSessionManager::class.java).getActiveSessions(component)
+            .filter { it.packageName == source.packageName }
+        return own.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
+            ?: own.firstOrNull { it.metadata != null } ?: own.firstOrNull()
+    }
 
     fun currentlyPlaying(source: MusicSource): Playback? = controller(source)?.let(::read)
 
     fun control(source: MusicSource, key: Int): Boolean {
-        val c = runCatching { controller(source) }.getOrNull()?.transportControls ?: return false
+        val c = runCatching { controller(source) }.getOrNull() ?: return false
+        val actions = c.playbackState?.actions ?: 0
+        val direct = usesCommand(key, actions)
+        Diagnose.log("Taste $key an ${source.label} als ${if (direct) "Befehl" else "Tastendruck"}, erlaubt=$actions")
+        if (!direct) {
+            // Die App meldet den Befehl nicht als verfügbar: wie eine Kopfhörertaste schicken, aber nur an sie
+            return c.dispatchMediaButtonEvent(KeyEvent(KeyEvent.ACTION_DOWN, key)) and
+                c.dispatchMediaButtonEvent(KeyEvent(KeyEvent.ACTION_UP, key))
+        }
+        val t = c.transportControls
         when (key) {
-            KeyEvent.KEYCODE_MEDIA_PLAY -> c.play()
-            KeyEvent.KEYCODE_MEDIA_PAUSE -> c.pause()
-            KeyEvent.KEYCODE_MEDIA_NEXT -> c.skipToNext()
-            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> c.skipToPrevious()
-            else -> return false
+            KeyEvent.KEYCODE_MEDIA_PLAY -> t.play()
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> t.pause()
+            KeyEvent.KEYCODE_MEDIA_NEXT -> t.skipToNext()
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> t.skipToPrevious()
         }
         return true
     }
@@ -53,6 +65,17 @@ class LocalPlayer(private val context: Context) {
         playback(c.metadata, c.playbackState, SystemClock.elapsedRealtime())
 
     companion object {
+        fun usesCommand(key: Int, actions: Long): Boolean {
+            val needed = when (key) {
+                KeyEvent.KEYCODE_MEDIA_PLAY -> PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PLAY_PAUSE
+                KeyEvent.KEYCODE_MEDIA_PAUSE -> PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE
+                KeyEvent.KEYCODE_MEDIA_NEXT -> PlaybackState.ACTION_SKIP_TO_NEXT
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS -> PlaybackState.ACTION_SKIP_TO_PREVIOUS
+                else -> 0
+            }
+            return actions and needed != 0L
+        }
+
         private const val COVER_SIZE = 320
 
         /** Eigene, kleine Kopie: Das Original gehört der Musik-App und ist für die Übergabe ans Auto oft unnötig groß. */

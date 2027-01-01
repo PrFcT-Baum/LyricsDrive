@@ -83,6 +83,13 @@ class LyricsTest {
         assertEquals(1, CarLines.partAt(parts, 2.5, 60.0))      // lange Pause danach: nicht bis zur Hälfte warten
     }
 
+    @Test fun befehlOderTastendruck() {
+        val next = android.view.KeyEvent.KEYCODE_MEDIA_NEXT
+        assertTrue(LocalPlayer.usesCommand(next, PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_PLAY))
+        assertEquals(false, LocalPlayer.usesCommand(next, PlaybackState.ACTION_PLAY))
+        assertEquals(false, LocalPlayer.usesCommand(next, 0))
+    }
+
     @Test fun formularKodierung() {
         assertEquals("q=a+%26+b%C3%BC", Http.query(mapOf("q" to "a & bü")))
     }

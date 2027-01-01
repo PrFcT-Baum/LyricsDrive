@@ -208,7 +208,7 @@ class LyricsService : MediaBrowserService() {
     // MARK: Bedienung aus dem Auto
 
     /** Reicht Tasten an die App weiter, die gerade wirklich Musik spielt. */
-    private inner class SessionCallback : MediaSession.Callback() {
+    internal inner class SessionCallback : MediaSession.Callback() {
         override fun onPlay() {
             Diagnose.log("Abspielen, bereit=${engine.isReady}, läuft=${engine.isPlaying}")
             beginFromCar()
@@ -225,13 +225,32 @@ class LyricsService : MediaBrowserService() {
         override fun onSkipToNext() = send(KeyEvent.KEYCODE_MEDIA_NEXT)
         override fun onSkipToPrevious() = send(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
 
+        /** Tasten am Lenkrad kommen als Tastendruck, nicht als Befehl. */
+        override fun onMediaButtonEvent(intent: Intent): Boolean {
+            @Suppress("DEPRECATION")
+            val event = intent.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT) ?: return false
+            return handleButton(event)
+        }
+
+        fun handleButton(event: KeyEvent): Boolean {
+            val command = commandFor(event.keyCode, engine.isPlaying) ?: return false
+            if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount > 0) return true
+            Diagnose.log("Taste ${event.keyCode}")
+            if (command == KeyEvent.KEYCODE_MEDIA_PLAY) onPlay() else send(command)
+            return true
+        }
+
         private fun send(key: Int) {
             // Mit Zugriff aufs Handy direkt an Spotify bzw. Apple Music, sonst als Medientaste
             if (engine.control(key)) return engine.pollIn(500)
             // Landet die eigene Taste wieder hier (keine andere Medien-App aktiv), nicht endlos weiterreichen
             val now = SystemClock.elapsedRealtime()
-            if (now - lastKeySent < 300) return
+            if (now - lastKeySent < 300) {
+                Diagnose.log("Taste $key kam zurück, keine Musik-App hat sie angenommen")
+                return
+            }
             lastKeySent = now
+            Diagnose.log("Taste $key als Medientaste weitergereicht")
             val audio = getSystemService(AudioManager::class.java)
             audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
             audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key))
@@ -256,6 +275,19 @@ class LyricsService : MediaBrowserService() {
     }
 
     companion object {
+        /** Autos schicken für "nächstes Lied" verschiedene Tasten, manche auch Vorspulen. null = nicht für uns. */
+        fun commandFor(key: Int, playing: Boolean): Int? = when (key) {
+            KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
+            KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD, KeyEvent.KEYCODE_MEDIA_STEP_FORWARD -> KeyEvent.KEYCODE_MEDIA_NEXT
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_MEDIA_REWIND,
+            KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD, KeyEvent.KEYCODE_MEDIA_STEP_BACKWARD -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+            KeyEvent.KEYCODE_MEDIA_PLAY -> KeyEvent.KEYCODE_MEDIA_PLAY
+            KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_STOP -> KeyEvent.KEYCODE_MEDIA_PAUSE
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK ->
+                if (playing) KeyEvent.KEYCODE_MEDIA_PAUSE else KeyEvent.KEYCODE_MEDIA_PLAY
+            else -> null
+        }
+
         private const val CHANNEL = "lyrics"
         private const val NOTIFICATION = 1
         private const val ACTION_STOP = "stop"

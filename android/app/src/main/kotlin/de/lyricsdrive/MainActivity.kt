@@ -47,6 +47,8 @@ class MainActivity : Activity() {
     private lateinit var bar: ProgressBar
     private lateinit var offset: TextView
     private lateinit var carWidth: TextView
+    private lateinit var keysButton: Button
+    private lateinit var keysHint: TextView
     private lateinit var carWidthRow: View
     private lateinit var runButton: Button
     private lateinit var error: TextView
@@ -161,6 +163,8 @@ class MainActivity : Activity() {
         next.text = engine.nextLine
         bar.visibility = if (engine.karaoke) View.VISIBLE else View.INVISIBLE
         offset.text = String.format(Locale.GERMANY, "%+.1f Sekunden", engine.offset)
+        keysButton.visibility = if (engine.hasLocalAccess) View.GONE else View.VISIBLE
+        keysHint.visibility = keysButton.visibility
         carWidth.text = "${engine.carWidth} Zeichen"
         carWidthRow.visibility = if (engine.carWidth > 0) View.VISIBLE else View.GONE
         runButton.text = if (engine.isRunning) "Anzeige beenden" else "Anzeige starten"
@@ -286,6 +290,10 @@ class MainActivity : Activity() {
         button(player, "Zurücksetzen (0,4 s)") { engine.offset = LyricsEngine.DEFAULT_OFFSET; render() }
 
         label(player, 18f, bold = true, text = "Android Auto")
+        keysButton = button(player, "Lenkrad-Tasten aktivieren", ::openAccessSettings)
+        keysHint = label(player, 13f, GRAY, text = "Damit Weiter und Zurück am Lenkrad sicher bei Spotify oder Apple Music ankommen: " +
+            "„LyricsDrive“ in der Liste einschalten (Benachrichtigungszugriff). Ist der Schalter gesperrt: Einstellungen → Apps → " +
+            "LyricsDrive → ⋮ → „Eingeschränkte Einstellungen zulassen“.")
         toggle(player, "Lange Zeilen aufteilen (Tacho)", engine.carWidth > 0) {
             engine.carWidth = if (it) LyricsEngine.DEFAULT_CAR_WIDTH else 0
             render()

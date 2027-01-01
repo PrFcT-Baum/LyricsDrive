@@ -19,6 +19,8 @@ iOS-App, die Songtexte zu Spotify oder Apple Music als Live Activity zeigt (auch
   `CarLines` lange Zeilen nur für die Mediensitzung auf (`carWidth`, in der App einstellbar). Handy-Anzeige bleibt ungeteilt.
 - Android Auto meldet "scheint momentan nicht zu funktionieren", wenn der Dienst abstürzt oder keinen Zustand liefert. Deshalb
   `startForeground` immer absichern und stets einen `PlaybackState` setzen. Diagnose: Knopf "Fehlerbericht teilen" (`Diagnose.kt`).
+- Lenkradtasten kommen als `KeyEvent` in `onMediaButtonEvent` an, je nach Auto auch als Vorspulen/Zurückspulen. Weiter geht es
+  direkt an die Sitzung von Spotify/Apple Music (`LocalPlayer.control`), nur ohne Benachrichtigungszugriff als Medientaste.
 - Updates in der App: Beide Apps fragen das öffentliche Repo `PrFcT-Baum/LyricsDrive-Downloads` nach dem neuesten Release
   (`build-N`, N = Build-Nummer). `scripts/release.sh` füllt es, Secret `DOWNLOADS_TOKEN` (nur Schreibrecht dort).
   IPA und APK erscheinen unabhängig voneinander; fehlt die eigene Datei noch, melden die Apps kein Update.
