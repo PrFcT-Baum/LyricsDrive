@@ -12,6 +12,16 @@ enum SpotifyConfig {
     static let scopes = "user-read-currently-playing user-read-playback-state"
 }
 
+/// Kurze Zeitlimits: Mit iOS' Vorgabe (60 s) hielte eine Anfrage im Funkloch die ganze Anzeige an.
+enum Net {
+    static let session: URLSession = {
+        let c = URLSessionConfiguration.default
+        c.timeoutIntervalForRequest = 8
+        c.timeoutIntervalForResource = 15
+        return URLSession(configuration: c)
+    }()
+}
+
 /// OAuth (Authorization Code + PKCE), Tokens liegen im Keychain, damit CarPlay auch bei gesperrtem iPhone funktioniert.
 @MainActor
 final class SpotifyAuth: NSObject, ObservableObject, ASWebAuthenticationPresentationContextProviding {
@@ -92,7 +102,7 @@ final class SpotifyAuth: NSObject, ObservableObject, ASWebAuthenticationPresenta
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         req.httpBody = comps.percentEncodedQuery?.data(using: .utf8)
 
-        let (data, resp) = try await URLSession.shared.data(for: req)
+        let (data, resp) = try await Net.session.data(for: req)
         guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
             if (resp as? HTTPURLResponse)?.statusCode == 400 { logout() }   // Refresh-Token ungültig
             throw URLError(.userAuthenticationRequired)

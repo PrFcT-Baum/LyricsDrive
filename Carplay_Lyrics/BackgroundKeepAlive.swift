@@ -151,7 +151,8 @@ final class BackgroundKeepAlive: ObservableObject {
         status = "Aus"
     }
 
-    private func ensureRunning() {
+    /// Startet die stille Wiedergabe neu, falls iOS sie beendet hat (Anruf, Verbindung zum Auto gewechselt, ...).
+    func ensureRunning() {
         guard enabled else { return }
         if let p = player, p.isPlaying { return }
         player = nil
@@ -162,13 +163,18 @@ final class BackgroundKeepAlive: ObservableObject {
         guard observers.isEmpty else { return }
         let names: [Notification.Name] = [
             AVAudioSession.interruptionNotification,
+            AVAudioSession.routeChangeNotification,      // z. B. CarPlay/Bluetooth getrennt: iOS hält den Player an
             AVAudioSession.mediaServicesWereResetNotification,
             UIApplication.didBecomeActiveNotification,
             UIApplication.didEnterBackgroundNotification
         ]
         for name in names {
             let token = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.ensureRunning() }
+                Task { @MainActor in
+                    // Nach einem Reset des Audiosystems ist der alte Player unbrauchbar
+                    if name == AVAudioSession.mediaServicesWereResetNotification { self?.player = nil }
+                    self?.ensureRunning()
+                }
             }
             observers.append(token)
         }
